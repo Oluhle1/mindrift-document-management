@@ -10,7 +10,7 @@ function extract(raw){
  }
  return ''
  }
- return {kind:credit?'Credit note':'Invoice',vendor:raw.match(/(?:supplier|vendor|from)\s*:\s*([^\n]+)/i)?.[1]||lines.find(l=>!/(invoice|credit note|\d)/i.test(l))||'',number,date:date?(date[1].length===4?date.slice(1):date.slice(1).reverse()).join('-'):'',amount:Math.round(100*money(/\b(?:grand total|total|amount due|balance due)\b/i)),vat:Math.round(100*money(/\b(?:vat|tax)\b(?!\s*(?:no|invoice|number))/i))}
+ return {kind:credit?'Credit note':'Invoice',vendor:raw.match(/(?:supplier|vendor|from)\s*:\s*([^\n]+)/i)?.[1]||lines.find(l=>!/(invoice|credit note|\d)/i.test(l))||'',number,date:date?(date[1].length===4?date.slice(1):date.slice(1).reverse()).join('-'):'',amount:Math.round(100*money(/\b(?:grand total|total|amount due|balance due)\b/i)),vat:Math.round(100*money(/^(?!.*(?:incl|excl|total due)).*\b(?:vat|tax)\b(?!\s*(?:no|invoice|number|reg))/i))}
 }
 const html='<!doctype html><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>Folio · Payables</title><style>'+String.raw`
 *{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#183830;font:15px/1.55 system-ui}header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#113a32;color:white;padding:18px 6%}b.logo{font: bold 29px Georgia;letter-spacing:-1px;margin-right:24px}b.logo:before{content:"◩";color:#dbfb76;margin-right:10px}main{width:min(1120px,92%);margin:42px auto}h1{font:normal clamp(32px,5vw,48px) Georgia;letter-spacing:-1.5px;margin:12px 0 26px}h2{font:24px Georgia}button,input,select{font:inherit;border:1px solid #d7dfd7;border-radius:9px;padding:10px 14px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{box-shadow:0 0 0 2px #91ae83}nav button,header button{background:none;border:0;color:#e0eae5}button.active,.primary{background:#d8f77b;color:#153a31;border-color:transparent}.end{margin-left:auto}.panel,article{background:white;padding:24px;border-radius:16px;border:1px solid #e0e5dd;margin-bottom:18px;overflow:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:15px}article strong{display:block;font:30px Georgia;margin-top:10px}small,label{color:#526960;font-size:13px}input,select{display:block;width:100%;margin:6px 0 14px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}td,th{padding:15px 12px;border-bottom:1px solid #edf0eb}th{font-size:13px;color:#60746b}span{padding:5px 10px;border-radius:18px;font-size:13px;background:#fff1cf;color:#79540a}.s4{background:#dcf6e6;color:#146243}.red,.s-1{color:#b03328}a{color:#176348}.login{max-width:440px;margin:8vh auto;padding:36px}.hero{background:#17493e;color:white}.hero small{color:#dcf77b}#err{color:#ae3224;font-weight:bold}#err:not(:empty){padding:16px;background:#ffede8;margin-bottom:14px}progress{accent-color:#42735e}hr{border:0;border-bottom:1px solid #eee}
@@ -94,11 +94,37 @@ function report(){
  const months=Object.entries(Object.groupBy(rows,d=>d.date.slice(0,7))).sort().slice(-2)
  const top=Object.entries(Object.groupBy(rows,d=>d.vendor)).sort((a,b)=>total(b[1])-total(a[1]))[0]
  const amounts=rows.filter(d=>d.amount>0).map(d=>d.amount).sort((a,b)=>a-b)
- const median=a=>a[Math.floor(a.length/2)]
- const m=median(amounts),mad=median(amounts.map(x=>Math.abs(x-m)).sort((a,b)=>a-b))
- const unusual=rows.filter(d=>amounts.length>=4&&d.amount>m+3.5*mad/0.6745)
+ // One-dimensional isolation forest, trained on the current invoice selection.
+ function unusualAmounts(values){
+  if(values.length<4)return new Set()
+  let seed=143
+  const random=()=> (seed=seed*16807%2147483647)/2147483647
+  const size=Math.min(values.length,128),limit=Math.ceil(Math.log2(size))
+  const cost=[0,0]
+  for(let n=2;n<=size;n++)cost[n]=cost[n-1]+2/n
+  function grow(a,depth){
+   const min=Math.min(...a),max=Math.max(...a)
+   if(min===max||depth===limit)return ()=>depth+cost[a.length]
+   const cut=min+random()*(max-min)
+   const left=grow(a.filter(x=>x<=cut),depth+1)
+   const right=grow(a.filter(x=>x>cut),depth+1)
+   return x=>x<=cut?left(x):right(x)
+  }
+  const trees=Array.from({length:64},()=>{
+   const a=values.slice()
+   for(let i=0;i<size;i++){
+    const j=i+Math.floor(random()*(a.length-i))
+    ;[a[i],a[j]]=[a[j],a[i]]
+   }
+   return grow(a.slice(0,size),0)
+  })
+  return new Set(values.filter(x=>x>values[Math.floor(values.length/2)]&&
+   2**(-trees.reduce((sum,t)=>sum+t(x),0)/trees.length/cost[size])>0.62))
+ }
+ const outliers=unusualAmounts(amounts)
+ const unusual=rows.filter(d=>outliers.has(d.amount))
  exportRows=[[mode,'Count','Ex VAT','VAT','Gross'],...summary,['Total',rows.length,(total(rows)-total(rows,'vat'))/100,total(rows,'vat')/100,total(rows)/100],[],['Date','Vendor','Number','Status','VAT','Gross'],...rows.map(d=>[d.date,d.vendor,d.number,status(d),d.vat/100,d.amount/100])]
- out.innerHTML=`<h1>Reports</h1><form class="panel"><div class="grid"><label>Report${select('mode',['Spend summary','Vendor analysis','Approval status','VAT report'],mode)}</label><label>Status${select('status',['All','Pending','Approved','Rejected'],f.status)}</label>${['from','to','vendor','min','max'].map((k,i)=>input(k,['From','To','Vendor','Minimum ZAR','Maximum ZAR'][i],f[k],['date','date','text','number','number'][i],false)).join('')}</div><button class="primary">Apply filters</button> <button type=button data-export="PDF">PDF ↓</button> <button type=button data-export="Excel">Excel ↓</button></form>`+cards(rows,'Filtered spend')+`<div class="panel"><h2>${esc(mode)}</h2><table>${exportRows.slice(0,summary.length+2).map((r,i)=>'<tr>'+r.map((v,j)=>'<td>'+(i&&j>1?money(v*100):esc(v))+'</td>').join('')+'</tr>').join('')}</table><h2>Spending insights</h2>${top?'Highest net spend · '+esc(top[0])+' '+money(total(top[1])):'No data'}<p>${months.length===2?'Change from '+months[0][0]+' to '+months[1][0]+' · '+money(total(months[1][1])-total(months[0][1])):'Two months of records needed for a trend.'}</p>${amounts.length<4?'Four invoices needed for anomaly detection.':'Unusually high invoices · '+(unusual.map(d=>esc(d.number)).join(', ')||'None')}</div>`+table(rows)
+ out.innerHTML=`<h1>Reports</h1><form class="panel"><div class="grid"><label>Report${select('mode',['Spend summary','Vendor analysis','Approval status','VAT report'],mode)}</label><label>Status${select('status',['All','Pending','Approved','Rejected'],f.status)}</label>${['from','to','vendor','min','max'].map((k,i)=>input(k,['From','To','Vendor','Minimum ZAR','Maximum ZAR'][i],f[k],['date','date','text','number','number'][i],false)).join('')}</div><button class="primary">Apply filters</button> <button type=button data-export="PDF">PDF ↓</button> <button type=button data-export="Excel">Excel ↓</button></form>`+cards(rows,'Filtered spend')+`<div class="panel"><h2>${esc(mode)}</h2><table>${exportRows.slice(0,summary.length+2).map((r,i)=>'<tr>'+r.map((v,j)=>'<td>'+(i&&j>1?money(v*100):esc(v))+'</td>').join('')+'</tr>').join('')}</table><h2>Spending insights</h2>${top?'Highest net spend · '+esc(top[0])+' '+money(total(top[1])):'No data'}<p>${months.length===2?'Change from '+months[0][0]+' to '+months[1][0]+' · '+money(total(months[1][1])-total(months[0][1])):'Two months of records needed for a trend.'}</p>${amounts.length<4?'Isolation Forest needs at least four invoices.':'Isolation Forest · Unusually high invoices · '+(unusual.map(d=>esc(d.number)).join(', ')||'None')}</div>`+table(rows)
 }
 async function download(type){
  const cdn='https://cdn.jsdelivr.net/npm/'
