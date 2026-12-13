@@ -14,5 +14,7 @@ jobs:
         run: |
           umask 077
           node accounts.mjs > accounts.js 2> logins.txt
+          node scripts/pages.mjs
+          git diff --exit-code docs/index.html
           bash scripts/build.sh
           node test.mjs logins.txt

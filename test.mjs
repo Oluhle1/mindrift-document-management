@@ -54,3 +54,15 @@ await call('decision',{id:duplicate.id,rev:0,action:'Submit',fields:{...fields,n
 await call('decision',{id:duplicate.id,rev:0,action:'Submit',fields:{...fields,number:'CN-02'}})
 assert.equal((await call('state')).docs.find(x=>x.id===duplicate.id).flag,true)
 console.log('Isolation Forest, normalized numbers and vendor warnings passed')
+
+const origin='https://oluhle1.github.io'
+const challenge='a'.repeat(64)
+const loginResponse=await app.fetch(new Request('https://test/login',{method:'POST',headers:{'X-Folio':'1'},body:JSON.stringify({role:'Viewer',password:logins.Viewer,challenge})}),{DB})
+const {code}=await loginResponse.json()
+assert.ok(code)
+for(const [suffix,role] of [['',undefined],[challenge,'Viewer']]){
+ const response=await app.fetch(new Request('https://test/state',{headers:{origin,'X-Session':code+suffix}}),{DB})
+ assert.equal(response.headers.get('Access-Control-Allow-Origin'),origin)
+ assert.equal((await response.json()).user,role)
+}
+console.log('GitHub Pages origin and challenge pairing passed')

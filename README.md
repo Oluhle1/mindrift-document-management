@@ -29,3 +29,7 @@ Upload as Admin. Check the fields and enter positive gross and VAT even for cred
 - The main consistency challenge is concurrent decisions. A conditional revision update commits the transition and history together. A stale second request must reload.
 - Demo limits include one shared account per role, first five PDF pages, browser CDN dependencies, simple date and currency parsing, and classification based on client-supplied text. File headers alone cannot ensure a valid document. Do not use confidential files. Reports load all accessible records. Rejected records remain in reports unless filtered out.
 - Next week, re-parse and scan uploads server-side, add named accounts, benchmark extraction on varied layouts, add grounded AI summaries, and test concurrent approvals and browser exports.
+
+## GitHub Pages
+
+Publish main /docs in Settings → Pages. Run node scripts/pages.mjs after changing ui.js and commit docs/index.html. Only the static client is published. Authentication and file storage stay on the API server. Sign-in returns to the fixed Pages URL with a random code paired with a per-tab challenge. Sessions last up to one hour. Reloading requires signing in again. Use synthetic documents only. All projects on the same github.io origin must be trusted.

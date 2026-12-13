@@ -20,14 +20,35 @@ function client(){
 const $=s=>document.querySelector(s),out=$('section'),head=$('header'),error=$('#err')
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const money=x=>(x/100).toLocaleString('en-ZA',{style:'currency',currency:'ZAR'})
+const pages=location.origin==='https://oluhle1.github.io'
+const host=pages?'https://folio-payables-oj.oluhlemusic.chatgpt.site':''
+const home='https://oluhle1.github.io/mindrift-document-management/'
+const challenge=new URLSearchParams(location.search).get('github')
+let session=''
+async function hashSecret(secret){
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(secret))
+ return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('')
+}
+async function start(){
+ if(pages&&location.hash){
+  const code=location.hash.slice(1)
+  history.replaceState(null,'',location.pathname)
+  const secret=sessionStorage.getItem('folio-once')
+  sessionStorage.removeItem('folio-once')
+  if(secret&&/^[a-f0-9-]{36}$/.test(code))session=code+await hashSecret(secret)
+ }
+ await load()
+}
 let docs,user,page='Documents',selected,filters={}
 const status=d=>d.stage===4?'Approved':d.stage===-1?'Rejected':d.stage===0?'Draft':'Pending'
 const next=d=>['Uploader','Reviewer','Manager','Finance / Admin','Complete'][d.stage]||'Uploader'
 const mine=d=>d.stage>0&&d.stage<4&&next(d).includes(user)||d.stage===-1&&d.owner===user
 async function api(path,data){
- const r=await fetch('/'+path,data?{method:'POST',headers:{'X-Folio':'1'},body:data instanceof FormData?data:JSON.stringify(data)}:{})
+ if(pages&&!session&&path==='state')return {}
+ const r=await fetch(host+'/'+path,{credentials:pages?'omit':'same-origin',headers:{...(session?{'X-Session':session}:{}),...(data?{'X-Folio':'1'}:{})},...(data?{method:'POST',body:data instanceof FormData?data:JSON.stringify(data)}:{})})
  const j=await r.json()
  if(!r.ok)throw Error(j.error)
+ if(path==='logout')session=''
  return j
 }
 function fail(e){error.textContent=e.message;scrollTo(0,0)}
@@ -36,9 +57,19 @@ function input(key,label,v='',type='text',required=true){return `<label>${label}
 async function load(p='Documents',id){
  error.textContent=''
  ;({user,docs}=await api('state'))
+ if(challenge&&!pages)user=null
  page=p;selected=docs?.find(d=>d.id===id)
  head.innerHTML='<b class="logo">Folio</b>'
- if(!user){out.innerHTML=`<form class="panel login"><small>PAYABLES WORKSPACE</small><h1>Sign in</h1>Account${select('role',['Admin','Reviewer','Manager','Finance','Viewer'])}${input('password','Password','','password')}<button class="primary">Sign in →</button></form>`;return}
+ if(pages&&!user){
+ out.innerHTML='<div class="panel login"><small>MINDRIFT / PAYABLES</small><h1>Folio</h1><p>Review invoices, approve credit notes and track spending.</p><button class="primary" id="connect">Sign in to workspace →</button><p><small>Use your demo account on the secure sign-in page. You’ll return here after signing in. Refreshing ends this view.</small></p><a href="'+host+'">Open standalone app</a></div>'
+ $('#connect').onclick=async()=>{
+ const secret=crypto.randomUUID()
+ sessionStorage.setItem('folio-once',secret)
+ location.assign(host+'/?github='+await hashSecret(secret))
+ }
+ return
+ }
+ if(!user){out.innerHTML=`<form class="panel login"><small>${challenge?'RETURN TO OLUHLE1.GITHUB.IO':'PAYABLES WORKSPACE'}</small><h1>Sign in</h1>Account${select('role',['Admin','Reviewer','Manager','Finance','Viewer'])}${input('password','Password','','password')}<button class="primary">Sign in →</button></form>`;return}
  head.innerHTML+=`<nav>${['Documents','Inbox','Reports',...(user==='Viewer'?[]:['Upload'])].map(x=>`<button class="${x===p?'active':''}" data-page="${x}">${x==='Upload'?'+ ':''}${x}${x==='Inbox'?' · '+docs.filter(mine).length:''}</button>`).join('')}</nav><div class="end">${user}</div><button data-page="Exit">Sign out</button>`
  if(selected)return detail(selected)
  if(p==='Upload'){out.innerHTML=`<h1>Upload a document</h1><form class="panel"><h2>Invoice or credit note</h2>PDF, PNG or JPEG · Up to 5 MB · English · ZAR only<input required type=file name=file accept=".pdf,.png,.jpg,.jpeg"><button class="primary">Read document →</button><p id="progress"></p></form>`;return}
@@ -143,6 +174,17 @@ async function download(type){
  }
 }
 document.onclick=async e=>{
+ if(pages&&e.target.matches('a[href^="/file/"]')){
+ e.preventDefault()
+ try{
+ const r=await fetch(host+e.target.pathname,{credentials:'omit',headers:{'X-Session':session}})
+ if(!r.ok)throw Error('Sign in again to download')
+ const blob=await r.blob(),a=document.createElement('a')
+ a.href=URL.createObjectURL(blob);a.download='original.'+blob.type.split('/')[1];a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ }catch(err){fail(err)}
+ return
+ }
  const {page:p,id,export:x}=e.target.dataset
  try{
  if(x)await download(x)
@@ -155,7 +197,10 @@ document.onsubmit=async e=>{
  const b=e.submitter,fd=new FormData(e.target),v=Object.fromEntries(fd)
  b.disabled=true;error.textContent=''
  try{
- if(!user)await api('login',v)
+ if(!user){
+ const result=await api('login',{...v,challenge})
+ if(result.code){location.replace(home+'#'+result.code);return}
+ }
  else if(selected)await api('decision',{id:selected.id,rev:selected.rev,action:b.textContent,fields:v,comment:v.comment||''})
  else if(page==='Reports'){filters=v;return report()}
  else if(page==='Upload'){
@@ -167,7 +212,7 @@ document.onsubmit=async e=>{
  await load()
  }catch(e){fail(e);if($('#progress'))$('#progress').textContent=''}finally{b.disabled=false}
 }
-load().catch(fail)
+start().catch(fail)
 setInterval(async()=>{if(user&&$('nav')){try{const s=await api('state');if(!s.user)return load();$('nav').children[1].textContent='Inbox · '+s.docs.filter(mine).length}catch{}}},30000)
 }
 
