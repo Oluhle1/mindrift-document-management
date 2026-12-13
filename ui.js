@@ -1,0 +1,147 @@
+function extract(raw){
+ const lines=raw.split(/\n/).map(s=>s.trim()).filter(Boolean)
+ const credit=/credit\s*note/i.test(raw)
+ const date=raw.match(/\b(\d{4})[-/.](\d\d)[-/.](\d\d)\b/)||raw.match(/\b(\d\d)[-/.](\d\d)[-/.](\d{4})\b/)
+ const number=raw.match(/(?:invoice|credit\s*note|document|inv)\s*(?:number|no\.?|#|ref|nr)\s*[:#-]?\s*([a-z0-9/-]*\d[a-z0-9/-]*)/i)?.[1]||raw.match(/\b(?:INV|CN)[- /]?\d+\b/i)?.[0]||''
+ function money(re){
+ for(const l of [...lines].reverse())if(re.test(l)){
+ const x=l.match(/\d+(?:[ ,]\d{3})*(?:[.,]\d\d)?/g)?.at(-1)
+ if(x)return x.replace(/,(\d\d)$/,'.$1').replace(/[ ,]/g,'')
+ }
+ return ''
+ }
+ return {kind:credit?'Credit note':'Invoice',vendor:raw.match(/(?:supplier|vendor|from)\s*:\s*([^\n]+)/i)?.[1]||lines.find(l=>!/(invoice|credit note|\d)/i.test(l))||'',number,date:date?(date[1].length===4?date.slice(1):date.slice(1).reverse()).join('-'):'',amount:Math.round(100*money(/\b(?:grand total|total|amount due|balance due)\b/i)),vat:Math.round(100*money(/\b(?:vat|tax)\b(?!\s*(?:no|invoice|number))/i))}
+}
+const html='<!doctype html><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>Folio · Payables</title><style>'+String.raw`
+*{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#183830;font:15px/1.55 system-ui}header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#113a32;color:white;padding:18px 6%}b.logo{font: bold 29px Georgia;letter-spacing:-1px;margin-right:24px}b.logo:before{content:"◩";color:#dbfb76;margin-right:10px}main{width:min(1120px,92%);margin:42px auto}h1{font:normal clamp(32px,5vw,48px) Georgia;letter-spacing:-1.5px;margin:12px 0 26px}h2{font:24px Georgia}button,input,select{font:inherit;border:1px solid #d7dfd7;border-radius:9px;padding:10px 14px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{box-shadow:0 0 0 2px #91ae83}nav button,header button{background:none;border:0;color:#e0eae5}button.active,.primary{background:#d8f77b;color:#153a31;border-color:transparent}.end{margin-left:auto}.panel,article{background:white;padding:24px;border-radius:16px;border:1px solid #e0e5dd;margin-bottom:18px;overflow:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:15px}article strong{display:block;font:30px Georgia;margin-top:10px}small,label{color:#526960;font-size:13px}input,select{display:block;width:100%;margin:6px 0 14px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}td,th{padding:15px 12px;border-bottom:1px solid #edf0eb}th{font-size:13px;color:#60746b}span{padding:5px 10px;border-radius:18px;font-size:13px;background:#fff1cf;color:#79540a}.s4{background:#dcf6e6;color:#146243}.red,.s-1{color:#b03328}a{color:#176348}.login{max-width:440px;margin:8vh auto;padding:36px}.hero{background:#17493e;color:white}.hero small{color:#dcf77b}#err{color:#ae3224;font-weight:bold}#err:not(:empty){padding:16px;background:#ffede8;margin-bottom:14px}progress{accent-color:#42735e}hr{border:0;border-bottom:1px solid #eee}
+`+'</style><header></header><main><div id="err"></div><section></section></main><script>('+client.toString()+')()</script>'
+function client(){
+
+const $=s=>document.querySelector(s),out=$('section'),head=$('header'),error=$('#err')
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const money=x=>(x/100).toLocaleString('en-ZA',{style:'currency',currency:'ZAR'})
+let docs,user,page='Documents',selected,filters={}
+const status=d=>d.stage===4?'Approved':d.stage===-1?'Rejected':d.stage===0?'Draft':'Pending'
+const next=d=>['Uploader','Reviewer','Manager','Finance / Admin','Complete'][d.stage]||'Uploader'
+const mine=d=>d.stage>0&&d.stage<4&&next(d).includes(user)||d.stage===-1&&d.owner===user
+async function api(path,data){
+ const r=await fetch('/'+path,data?{method:'POST',headers:{'X-Folio':'1'},body:data instanceof FormData?data:JSON.stringify(data)}:{})
+ const j=await r.json()
+ if(!r.ok)throw Error(j.error)
+ return j
+}
+function fail(e){error.textContent=e.message;scrollTo(0,0)}
+function select(key,list,v){return `<select name="${key}">${list.map(x=>`<option ${x===v?'selected':''}>${x}</option>`).join('')}</select>`}
+function input(key,label,v='',type='text',required=true){return `<label>${label}<input name="${key}" type="${type}" value="${esc(v)}" ${required?'required':''} ${type==='number'?'step=".01"':''}></label>`}
+async function load(p='Documents',id){
+ error.textContent=''
+ ;({user,docs}=await api('state'))
+ page=p;selected=docs?.find(d=>d.id===id)
+ head.innerHTML='<b class="logo">Folio</b>'
+ if(!user){out.innerHTML=`<form class="panel login"><small>PAYABLES WORKSPACE</small><h1>Sign in</h1>Account${select('role',['Admin','Reviewer','Manager','Finance','Viewer'])}${input('password','Password','','password')}<button class="primary">Sign in →</button></form>`;return}
+ head.innerHTML+=`<nav>${['Documents','Inbox','Reports',...(user==='Viewer'?[]:['Upload'])].map(x=>`<button class="${x===p?'active':''}" data-page="${x}">${x==='Upload'?'+ ':''}${x}${x==='Inbox'?' · '+docs.filter(mine).length:''}</button>`).join('')}</nav><div class="end">${user}</div><button data-page="Exit">Sign out</button>`
+ if(selected)return detail(selected)
+ if(p==='Upload'){out.innerHTML=`<h1>Upload a document</h1><form class="panel"><h2>Invoice or credit note</h2>PDF, PNG or JPEG · Up to 5 MB · English · ZAR only<input required type=file name=file accept=".pdf,.png,.jpg,.jpeg"><button class="primary">Read document →</button><p id="progress"></p></form>`;return}
+ if(p==='Reports')return report()
+ const rows=p==='Inbox'?docs.filter(mine):docs
+ out.innerHTML=`<small>PAYABLES / ${p.toUpperCase()}</small><h1>${p==='Inbox'?'Waiting for you':'Document register'}</h1>`+cards(rows.filter(d=>d.stage===4),'Approved spend',rows)+table(rows)
+}
+const total=(rows,k='amount')=>rows.reduce((a,d)=>a+d[k],0)
+function cards(rows,title,all=rows){return `<div class="grid"><article class="hero"><small>${title}</small><strong>${money(total(rows))}</strong></article><article><small>Net VAT</small><strong>${money(total(rows,'vat'))}</strong></article><article><small>Pending approval</small><strong>${all.filter(d=>status(d)==='Pending').length}</strong></article></div>`}
+function table(rows){return `<div class="panel">${rows.length?`<table><tr><th>Document</th><th>Vendor</th><th>Date</th><th>Gross</th><th>Status</th><th>Next</th><th></th></tr>${rows.map(d=>`<tr><td>${esc(d.number)||'Draft'}<br><small>${d.kind}</small></td><td>${esc(d.vendor)}${d.flag?' ⚠':''}</td><td>${esc(d.date)}</td><td class="${d.amount<0?'red':''}">${money(d.amount)}</td><td><span class="s${d.stage}">${status(d)}</span></td><td>${next(d)}</td><td><button data-id="${d.id}">Open ↗</button></td></tr>`).join('')}</table>`:'No documents here yet.'}</div>`}
+function detail(d){
+ const edit=d.stage<1&&d.owner===user
+ out.innerHTML=`<a href="/file/${d.id}">Download original ↓</a><h1>${edit?'Review extracted fields':esc(d.number)}</h1>${d.flag?'<p class="red">Possible duplicate · Same vendor and amount</p>':''}<form class="panel"><fieldset style="border:none;padding:0" ${edit?'':'disabled'}><div class="grid"><label>Type${select('kind',['Invoice','Credit note'],d.kind)}</label>${input('vendor','Vendor',d.vendor)}${input('number','Document number',d.number)}${input('date','Document date',d.date,'date')}${input('amount','Gross incl. VAT (absolute)',Math.abs(d.amount)/100,'number')}${input('vat','VAT (absolute)',Math.abs(d.vat)/100,'number')}</div></fieldset>${edit?'<button class="primary">Submit</button>':mine(d)?input('comment','Comment · required for rejection','','text',false)+'<button class="primary">Approve</button> <button class="red">Reject</button>':''}</form><h2>Activity · ${status(d)}</h2><div class="panel">${d.history.map(e=>`<b>${e.user} · ${e.action}</b> ${e.stage>0?'Step '+e.stage:''} <small>${new Date(e.time).toLocaleString()}</small><div>${esc(e.comment)}</div><hr>`).join('')}</div>`
+}
+const script=url=>new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=url;s.onload=resolve;s.onerror=()=>reject(Error('Unable to load document library. Check connection.'));document.head.append(s)})
+async function read(file){
+ if(file.size>5242880)throw Error('Maximum 5 MB')
+ const cdn='https://cdn.jsdelivr.net/npm/'
+ let worker
+ async function ocr(img){
+ if(!worker){if(!window.Tesseract)await script(cdn+'tesseract.js@5.1.1/dist/tesseract.min.js');worker=await Tesseract.createWorker('eng')}
+ return (await worker.recognize(img)).data.text
+ }
+ try{
+ if(file.type!=='application/pdf')return await ocr(file)
+ const pdf=await import(cdn+'pdfjs-dist@4.10.38/build/pdf.min.mjs')
+ pdf.GlobalWorkerOptions.workerSrc=cdn+'pdfjs-dist@4.10.38/build/pdf.worker.min.mjs'
+ const doc=await pdf.getDocument({data:await file.arrayBuffer(),isEvalSupported:false}).promise
+ let raw=''
+ for(let i=1;i<=Math.min(5,doc.numPages);i++){
+ const p=await doc.getPage(i)
+ let t=(await p.getTextContent()).items.map(x=>x.str+(x.hasEOL?'\n':' ')).join('')
+ if(t.trim().length<30){
+ const c=document.createElement('canvas'),v=p.getViewport({scale:2})
+ c.width=v.width;c.height=v.height
+ await p.render({canvasContext:c.getContext('2d'),viewport:v}).promise
+ t=await ocr(c)
+ }
+ raw+=t+'\n'
+ }
+ return raw
+ }finally{if(worker)await worker.terminate()}
+}
+
+
+let exportRows
+function report(){
+ const f=filters
+ const rows=docs.filter(d=>d.stage&&(!f.from||d.date>=f.from)&&(!f.to||d.date<=f.to)&&(!f.vendor||d.vendor.toLowerCase().includes(f.vendor.toLowerCase()))&&(!f.status||f.status==='All'||status(d)===f.status)&&(!f.min||d.amount>=f.min*100)&&(!f.max||d.amount<=f.max*100))
+ const mode=f.mode||'Spend summary'
+ const key=d=>mode==='Vendor analysis'?d.vendor:mode==='Approval status'?status(d):d.date.slice(0,7)
+ const summary=Object.entries(Object.groupBy(rows,key)).sort(([a],[b])=>a.localeCompare(b)).map(([k,g])=>[k,g.length,(total(g)-total(g,'vat'))/100,total(g,'vat')/100,total(g)/100])
+ const months=Object.entries(Object.groupBy(rows,d=>d.date.slice(0,7))).sort().slice(-2)
+ const top=Object.entries(Object.groupBy(rows,d=>d.vendor)).sort((a,b)=>total(b[1])-total(a[1]))[0]
+ const amounts=rows.filter(d=>d.amount>0).map(d=>d.amount).sort((a,b)=>a-b)
+ const median=a=>a[Math.floor(a.length/2)]
+ const m=median(amounts),mad=median(amounts.map(x=>Math.abs(x-m)).sort((a,b)=>a-b))
+ const unusual=rows.filter(d=>amounts.length>=4&&d.amount>m+3.5*mad/0.6745)
+ exportRows=[[mode,'Count','Ex VAT','VAT','Gross'],...summary,['Total',rows.length,(total(rows)-total(rows,'vat'))/100,total(rows,'vat')/100,total(rows)/100],[],['Date','Vendor','Number','Status','VAT','Gross'],...rows.map(d=>[d.date,d.vendor,d.number,status(d),d.vat/100,d.amount/100])]
+ out.innerHTML=`<h1>Reports</h1><form class="panel"><div class="grid"><label>Report${select('mode',['Spend summary','Vendor analysis','Approval status','VAT report'],mode)}</label><label>Status${select('status',['All','Pending','Approved','Rejected'],f.status)}</label>${['from','to','vendor','min','max'].map((k,i)=>input(k,['From','To','Vendor','Minimum ZAR','Maximum ZAR'][i],f[k],['date','date','text','number','number'][i],false)).join('')}</div><button class="primary">Apply filters</button> <button type=button data-export="PDF">PDF ↓</button> <button type=button data-export="Excel">Excel ↓</button></form>`+cards(rows,'Filtered spend')+`<div class="panel"><h2>${esc(mode)}</h2><table>${exportRows.slice(0,summary.length+2).map((r,i)=>'<tr>'+r.map((v,j)=>'<td>'+(i&&j>1?money(v*100):esc(v))+'</td>').join('')+'</tr>').join('')}</table><h2>Spending insights</h2>${top?'Highest net spend · '+esc(top[0])+' '+money(total(top[1])):'No data'}<p>${months.length===2?'Change from '+months[0][0]+' to '+months[1][0]+' · '+money(total(months[1][1])-total(months[0][1])):'Two months of records needed for a trend.'}</p>${amounts.length<4?'Four invoices needed for anomaly detection.':'Unusually high invoices · '+(unusual.map(d=>esc(d.number)).join(', ')||'None')}</div>`+table(rows)
+}
+async function download(type){
+ const cdn='https://cdn.jsdelivr.net/npm/'
+ if(type==='Excel'){
+ if(!window.XLSX)await script(cdn+'xlsx@0.18.5/dist/xlsx.full.min.js')
+ const book=XLSX.utils.book_new()
+ XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(exportRows),'Payables')
+ XLSX.writeFile(book,'Folio.xlsx')
+ }else{
+ if(!window.jspdf)await script(cdn+'jspdf@3.0.3/dist/jspdf.umd.min.js')
+ if(!window.jspdfAutoTable&&!window.jspdf.jsPDF.API.autoTable)await script(cdn+'jspdf-autotable@5.0.2/dist/jspdf.plugin.autotable.min.js')
+ const pdf=new jspdf.jsPDF()
+ pdf.text('Folio / Payables (ZAR)',14,16)
+ pdf.autoTable({startY:22,body:exportRows.map(r=>[...r,...Array(6-r.length).fill('')])})
+ pdf.save('Folio.pdf')
+ }
+}
+document.onclick=async e=>{
+ const {page:p,id,export:x}=e.target.dataset
+ try{
+ if(x)await download(x)
+ if(id)await load('Documents',id)
+ if(p){if(p==='Exit'){await api('logout',{});filters={}}await load(p)}
+ }catch(e){fail(e)}
+}
+document.onsubmit=async e=>{
+ e.preventDefault()
+ const b=e.submitter,fd=new FormData(e.target),v=Object.fromEntries(fd)
+ b.disabled=true;error.textContent=''
+ try{
+ if(!user)await api('login',v)
+ else if(selected)await api('decision',{id:selected.id,rev:selected.rev,action:b.textContent,fields:v,comment:v.comment||''})
+ else if(page==='Reports'){filters=v;return report()}
+ else if(page==='Upload'){
+ $('#progress').textContent='Reading document… Scans may take a minute.'
+ fd.set('text',await read(v.file))
+ const {id}=await api('upload',fd)
+ return await load('Documents',id)
+ }
+ await load()
+ }catch(e){fail(e);if($('#progress'))$('#progress').textContent=''}finally{b.disabled=false}
+}
+load().catch(fail)
+setInterval(async()=>{if(user&&$('nav')){try{const s=await api('state');if(!s.user)return load();$('nav').children[1].textContent='Inbox · '+s.docs.filter(mine).length}catch{}}},30000)
+}
+

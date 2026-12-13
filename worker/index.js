@@ -1,0 +1,84 @@
+const roles=['Uploader','Reviewer','Manager','Finance','Approved']
+const normalize=s=>s.toUpperCase().replace(/[^A-Z0-9]/g,'')
+const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('')
+const encode=s=>new TextEncoder().encode(s)
+const digest=async b=>hex(await crypto.subtle.digest('SHA-256',b))
+const check=(ok,msg='Access denied')=>{if(!ok)throw new Error(msg)}
+const json=(data,cookie)=>Response.json(data,{headers:{'Cache-Control':'no-store',...(cookie?{'Set-Cookie':'sid='+cookie+'; Path=/; HttpOnly; Secure; SameSite=Strict'}:{})}})
+export default {async fetch(req,{DB,FILES}){
+ try{
+ const path=new URL(req.url).pathname, now=Date.now()
+ const sql=(q,...p)=>DB.prepare(q).bind(...p)
+ if(path==='/')return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'}})
+ const sid=req.headers.get('cookie')?.match(/(?:^|; )sid=([\w-]+)/)?.[1]||''
+ const token=await digest(encode(sid))
+ const user=(await sql('SELECT role FROM sessions WHERE token=? AND expires>?',token,now).first())?.role
+ if(path==='/state'){
+ if(!user)return json({})
+ const rows=(await DB.prepare('SELECT * FROM docs ORDER BY rowid DESC').all()).results
+ return json({user,docs:rows.filter(r=>r.stage!==0||r.owner===user).map(r=>({...r,...JSON.parse(r.data),history:JSON.parse(r.history)}))})
+ }
+ if(path.startsWith('/file/')){
+ const id=path.slice(6)
+ check(user&&await sql('SELECT id FROM docs WHERE id=? AND (stage<>0 OR owner=?)',id,user).first())
+ const f=await FILES.get(id)
+ return new Response(f.body,{headers:{'Content-Type':f.httpMetadata.contentType,'Content-Disposition':'attachment; filename="original.'+f.httpMetadata.contentType.split('/')[1]+'"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
+ }
+ check(req.method==='POST'&&req.headers.get('X-Folio')==='1')
+ check(Number(req.headers.get('content-length')||0)<5500000,'File too large')
+ if(path==='/login'){
+ const {role,password}=await req.json()
+ const ip=req.headers.get('cf-connecting-ip')||'local'
+ await sql('DELETE FROM attempts WHERE untiltime<?',now).run()
+ const a=await sql('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(ip) DO UPDATE SET count=count+1 RETURNING count',ip,now+60000).first()
+ check(a.count<=25,'Try again in one minute')
+ const key=await crypto.subtle.importKey('raw',encode(password),'PBKDF2',false,['deriveBits'])
+ check(hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:encode(role),iterations:100000},key,256))===hashes[role],'Invalid login')
+ const s=crypto.randomUUID()
+ await sql('INSERT INTO sessions VALUES(?,?,?)',await digest(encode(s)),role,now+28800000).run()
+ return json({},s)
+ }
+ check(user)
+ if(path==='/logout'){await sql('DELETE FROM sessions WHERE token=?',token).run();return json({},'')}
+ check(user!=='Viewer')
+ const event=(action,comment='',stage=0)=>({user,action,comment,stage,time:new Date().toISOString()})
+ if(path==='/upload'){
+ const form=await req.formData(),f=form.get('file'),raw=form.get('text')
+ check(f?.size>0&&f.size<=5242880,'Maximum 5 MB')
+ const b=await f.arrayBuffer(),id=await digest(b),sig=hex(b.slice(0,8))
+ const type=sig.startsWith('255044462d')?'application/pdf':sig.startsWith('ffd8ff')?'image/jpeg':sig==='89504e470d0a1a0a'?'image/png':''
+ check(type&&type===f.type,'Upload a PDF, JPEG or PNG')
+ check(!await sql('SELECT id FROM docs WHERE id=?',id).first(),'Duplicate file')
+ check(typeof raw==='string'&&/\b(invoice|credit\s*note)\b/i.test(raw)&&/\b(total|amount|vat|balance)\b/i.test(raw)&&/\d/.test(raw),'Could not identify an invoice or credit note')
+ await FILES.put(id,b,{httpMetadata:{contentType:type}})
+ await sql('INSERT INTO docs VALUES(?,?,0,NULL,?,?,0)',id,user,JSON.stringify(extract(raw)),JSON.stringify([event('Uploaded')])).run()
+ return json({id})
+ }
+ const {id,rev,action,comment='',fields}=await req.json()
+ const doc=await sql('SELECT * FROM docs WHERE id=?',id).first()
+ check(doc&&doc.rev===rev,'Record changed. Refresh first.')
+ let {stage,num}=doc,data=JSON.parse(doc.data),history=JSON.parse(doc.history)
+ check(typeof comment==='string'&&comment.length<=500,'Maximum 500 characters')
+ if(action==='Submit'){
+ check(doc.owner===user&&[0,-1].includes(stage))
+ const {vendor,date,number,kind,amount,vat}=fields
+ check([vendor,number].every(x=>typeof x==='string'&&normalize(x)&&x.length<=100)&&/^\d{4}-\d\d-\d\d$/.test(date)&&new Date(date).toISOString().startsWith(date)&&['Invoice','Credit note'].includes(kind),'Check document details')
+ check([vat,amount].every(x=>/^\d{1,10}(\.\d{1,2})?$/.test(x))&&+amount>0&&+vat<=+amount,'Enter positive gross and VAT (zero VAT allowed)')
+ num=normalize(number)
+ const sign=kind==='Invoice'?1:-1
+ data={vendor,date,number,kind,amount:sign*Math.round(amount*100),vat:sign*Math.round(vat*100)}
+ const match=await sql('SELECT id,data FROM docs WHERE id<>? AND num IS NOT NULL',id).all()
+ data.flag=match.results.some(r=>{const d=JSON.parse(r.data);return normalize(d.vendor)===normalize(vendor)&&d.amount===data.amount})
+ stage=1
+ }else{
+ check(stage>=1&&stage<=3&&(roles[stage]===user||stage===3&&user==='Admin'))
+ check(action==='Approve'||action==='Reject'&&comment.trim(),'A rejection reason is required')
+ if(action==='Approve')check(!history.some(e=>e.action==='Approve'&&e.user===user&&e.stage!==stage),'Separate approvers required')
+ stage=action==='Approve'?stage+1:-1
+ }
+ history.push(event(action,comment,doc.stage))
+ const result=await sql('UPDATE docs SET stage=?,num=?,data=?,history=?,rev=rev+1 WHERE id=? AND rev=?',stage,num,JSON.stringify(data),JSON.stringify(history),id,rev).run()
+ check(result.meta.changes,'Record changed. Refresh first.')
+ return json({})
+ }catch(e){return Response.json({error:/UNIQUE/i.test(e.message)?'Duplicate number or file':/D1|R2|SQL/i.test(e.message)?'Storage error':e.message},{status:400})}
+}}
