@@ -1,0 +1,18 @@
+name: Test MindRift DMS
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  assessment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build and exercise approval workflow
+        run: |
+          umask 077
+          node accounts.mjs > accounts.js 2> logins.txt
+          bash scripts/build.sh
+          node test.mjs logins.txt
