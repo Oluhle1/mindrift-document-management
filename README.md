@@ -25,7 +25,7 @@ Only Admin can start new uploads. Previous uploaders retain access to their own 
 
 ### Upload checks
 
-Admin → Upload accepts one PDF, PNG or JPEG up to 5 MiB (5,242,880 bytes). The server checks the extension, declared type, file markers, document heading, reference or date and total before storing the original or creating a draft. A reference to an invoice on a statement, receipt or purchase order is insufficient. A valid invoice may include an order reference below its title. If the PDF model is unavailable only independently validated text can proceed. Image uploads need a readable matching title from the model. Unclear layouts can be rejected. Use a clear PNG or JPEG for scanned pages. These checks classify documents, not their authenticity.
+Admin → Upload accepts one PDF, PNG or JPEG up to 5 MiB (5,242,880 bytes). The server checks the extension, declared type, file markers, document heading, reference or date and total before storing the original or creating a draft. A reference to an invoice on a statement, receipt or purchase order is insufficient. A valid invoice may include an order reference below its title. If the PDF model is unavailable only independently validated text can proceed. Image uploads need a readable matching title from the model. Unclear layouts can be rejected. A scanned PDF is read from its embedded page image. A clear PNG or JPEG also works. These checks classify documents, not their authenticity.
 
 ### Review and correct extraction
 
@@ -54,7 +54,7 @@ Open Original extraction to compare initially read fields with saved values. The
 | server.mjs | Local Node HTTP adapter using SQLite, Poppler and Tesseract for integration testing |
 | scripts/ | Build, deployment and Chrome tests |
 
-Cloudflare uses Workers AI toMarkdown on searchable PDFs and Gemma 4 26B A4B IT for structured fields and image reading. If model parsing fails on a readable PDF, label matching is the fallback. Image-only PDFs should be uploaded as individual images. A 64-tree Isolation Forest scores positive invoices within the filtered report. It needs four invoices and flags above-median values scoring over 0.62. Changes between the last two available months and top vendors use arithmetic. The Pages demo uses PDF.js, Tesseract.js and field patterns. Sample buttons inject known text and do not test OCR.
+Cloudflare uses Workers AI toMarkdown on searchable PDFs and Gemma 4 26B A4B IT for structured fields and image reading. Reasoning is disabled so the model returns JSON. If model parsing fails on a readable PDF, label matching is the fallback. A scanned PDF with no text layer is read from its embedded page image. A 64-tree Isolation Forest scores positive invoices within the filtered report. It needs four invoices and flags above-median values scoring over 0.62. Changes between the last two available months and top vendors use arithmetic. The Pages demo uses PDF.js, Tesseract.js and field patterns. Sample buttons inject known text and do not test OCR.
 
 ## Deployment
 
