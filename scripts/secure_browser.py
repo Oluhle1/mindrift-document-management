@@ -45,6 +45,12 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as w:
         viewer.get_by_text('Apply filters').click()
         viewer.get_by_role('heading',name='VAT report').wait_for()
         assert viewer.locator('span.s4').count()==1
+        for label,magic in [('PDF ↓',b'%PDF'),('Excel ↓',b'PK')]:
+            with viewer.expect_download(timeout=30000) as download:
+                viewer.get_by_text(label,exact=True).click()
+            with open(download.value.path(),'rb') as report:
+                assert report.read(len(magic))==magic
+        print('Filtered PDF and Excel files downloaded')
         viewer.locator('input[name=min]').fill('1151')
         viewer.get_by_text('Apply filters').click()
         viewer.get_by_text('No documents here yet.').wait_for()

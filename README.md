@@ -1,38 +1,63 @@
 # MindRift document management
 
-[Open the browser demo](https://oluhle1.github.io/mindrift-document-management/)
+[Browser demo](https://oluhle1.github.io/mindrift-document-management/) · [Test runs](https://github.com/Oluhle1/mindrift-document-management/actions) · [Download source ZIP](https://github.com/Oluhle1/mindrift-document-management/archive/refs/heads/main.zip)
 
-## GitHub Pages
+## Which version to evaluate
 
-Publish main /docs. Select Admin, open Upload and try a sample invoice or credit note. Check fields and submit. Switch roles to Reviewer, Manager, then Finance and open Inbox each time. All roles use the same browser profile. Records and originals stay in IndexedDB until site data is cleared. Role switching simulates permissions and offers no authentication. Use synthetic files only. Sample buttons supply known text to the parser. Actual uploads use PDF.js and Tesseract. OCR and export libraries need internet access. Run node scripts/pages.mjs after editing local.js or ui.js and commit docs/index.html.
+The assessment requires the **Cloudflare Worker URL**. It serves both the UI and the API with password login, shared D1 records, private R2 originals and Workers AI. GitHub Pages is an independent demo with local IndexedDB and role switching. The Pages demo cannot authenticate users. Nothing in the demo is copied to Cloudflare.
 
-## Separate server edition
+## Publish the assessment version
 
-For password login, shared storage and server permissions deploy the Worker separately. It is independent of the Pages demo.
+Use Node.js 24 with npm. Enable R2 on your Cloudflare account and ensure Workers AI is available. Extract the GitHub ZIP and open a terminal in the folder containing this README.
 
-Use synthetic English ZAR documents. Use Node 24, npm and Bash. From the repository root run
+```sh
+node scripts/deploy.mjs
+```
+
+1. Sign in to Cloudflare in the browser opened by Wrangler. Review any provisioning prompts. Wrangler creates the D1 and R2 bindings and publishes the Worker. The script applies the SQL migration afterwards. Wait for migration success.
+2. Open the printed HTTPS workers.dev address in a private window. The first screen must ask for a password. If you see a role-switching demo, you opened the wrong URL.
+3. Use the five generated role/password pairs in local logins.txt. Send them privately to the evaluator. Never post logins.txt, accounts.js, dist, .env or data in an issue or a repository. The GitHub ZIP excludes credentials. Keep the same local folder for repeat deployments. Rebuilding from a new folder generates new passwords. Existing sessions expire after eight hours.
+4. Upload a synthetic searchable invoice PDF and a JPEG or PNG credit note. Check extracted values, correct and submit. Test rejection and all approvals, then download a report. Confirm your account can run the model before submitting. No live deployment is implied by a successful CI dry run.
+
+The script uses Wrangler automatic provisioning. If you already have a database and bucket, set database_name and database_id under d1_databases and bucket_name under r2_buckets in wrangler.json first. Use dedicated resources. [Automatic provisioning](https://developers.cloudflare.com/changelog/post/2025-10-24-automatic-resource-provisioning/) · [D1 migrations](https://developers.cloudflare.com/workers/wrangler/commands/d1/)
+
+## Walkthrough
+
+- Admin uploads a PDF, PNG or JPEG up to 5 MiB. Review vendor, date, number, gross and VAT. Enter positive amounts even for credits. Rejected documents return to the uploader with the reason.
+- Reviewer, Manager and Finance approve in order through Inbox. Admin may perform the final stage instead of Finance. The API checks the session, stage, actor history, revision and rejection comment. Resubmission restarts at Reviewer. The inbox count polls every 30 seconds. Open a document for its original file and timestamped activity.
+- Viewer can read submitted items and export filtered reports. Reports include every submitted status by default. Choose Approved to show final spend. Dates are inclusive, amounts are signed ZAR and credits subtract both gross and VAT.
+- A SHA-256 digest detects identical files. The normalized document number is unique across vendors. Same normalized vendor and signed amount creates a warning. A conditional update keeps the approval and audit entry together when two requests compete.
+
+## Implementation
+
+| Path | Purpose |
+| --- | --- |
+| worker/index.js | Session cookies, access checks, file checks, model request, workflow and storage |
+| drizzle/0000.sql | Sessions, document revisions, unique numbers, history and throttling |
+| ui.js | Forms, extraction fallback, client filters, PDF and Excel exports, spending analysis |
+| local.js and docs/ | Standalone role-switching demo only |
+| server.mjs | Local Node HTTP adapter using SQLite, Poppler and Tesseract for integration testing |
+| scripts/ | Build, deployment and Chrome tests |
+
+Cloudflare uses Workers AI toMarkdown on searchable PDFs and Gemma 4 26B A4B IT for structured fields and image reading. If model parsing fails on a readable PDF, label matching is the fallback. Image-only PDFs should be uploaded as individual images. A 64-tree Isolation Forest scores positive invoices within the filtered report. It needs four invoices and flags above-median values scoring over 0.62. Changes between the last two available months and top vendors use arithmetic. The Pages demo uses PDF.js, Tesseract.js and field patterns. Sample buttons inject known text and do not test OCR.
+
+## Local verification
+
+On Linux with Node 24, Python, Poppler utilities, Tesseract English, DejaVu fonts and util-linux, in a fresh disposable checkout run
 
 ```sh
 umask 077
 node accounts.mjs > accounts.js 2> logins.txt
 bash scripts/build.sh
 node test.mjs logins.txt
-npx wrangler@4 d1 migrations apply DB --local
-npx wrangler@4 dev --local --local-protocol https
+python -m pip install httpx reportlab pillow playwright
+python scripts/integration.py
+python scripts/secure_browser.py
+node scripts/deploy.mjs --check
 ```
 
-Open the HTTPS address Wrangler prints. Select a role and enter its generated password from logins.txt. Keep that file, accounts.js and dist private. Regenerating passwords requires rebuilding. For your own Cloudflare deployment create D1 and R2 resources, change wrangler.json to match, apply migrations with --remote and run npx wrangler@4 deploy. Never commit credentials.
+The browser test needs Chrome. For interactive local testing run node server.mjs and open http://localhost:3000 in Chrome. Use localhost only for this HTTP adapter. Use the Worker over HTTPS for remote access. Run node scripts/pages.mjs after changing ui.js or local.js and commit docs/index.html. GitHub Pages publishes main /docs.
 
-## Walkthrough
+## Limitations
 
-Upload as Admin. Check the fields and enter positive gross and VAT even for credits. Submit, sign out, then use Inbox as Reviewer, Manager and Finance in order. Admin can substitute at stage three. Reject with a comment to send the record back to the uploader. Resubmission restarts review. Viewer can read submitted records and export filtered reports. Open a record for the original and activity log. Inbox counts refresh every 30 seconds.
-
-## Design and tradeoffs
-
-- worker/index.js handles PBKDF2 authentication, cookie sessions, permissions, file signatures and SHA-256, numbered transitions and signed integer cents. D1 holds records and their event arrays. R2 holds originals. A unique normalized number blocks formatting variants. Vendor and signed amount matches raise a warning.
-- ui.js contains the browser client and server field parser. PDF.js reads text layers. Tesseract.js English LSTM OCR reads scans locally. Labels and patterns map text to fields. Reports use grouped sums, month comparisons and a locally trained 64-tree Isolation Forest for unusually large invoices. No generative insights model. No metered AI calls per document. Hosting, bandwidth and device compute still apply.
-- scripts/build.sh joins generated password verifiers, Worker and UI. test.mjs uses in-memory SQLite, mock file storage and synthetic text. It does not exercise a browser or actual OCR.
-- The main consistency challenge is concurrent decisions. A conditional revision update commits the transition and history together. A stale second request must reload.
-- Demo limits include one shared account per role, first five PDF pages, browser CDN dependencies, simple date and currency parsing, and classification based on client-supplied text. File headers alone cannot ensure a valid document. Do not use confidential files. Reports load all accessible records. Rejected records remain in reports unless filtered out.
-- Next week, re-parse and scan uploads server-side, add named accounts, benchmark extraction on varied layouts, add grounded AI summaries, and test concurrent approvals and browser exports.
-
+Use synthetic English ZAR documents. One account represents each role. The record history identifies the account, so shared passwords cannot distinguish people. Cloudflare receives document contents for inference. Recognition can fail on unfamiliar layouts or poor scans. Review all fields. Exports require CDN access. The application loads the full accessible register and has no antivirus service. Local OCR tests and simulated Workers AI responses do not measure production model accuracy.

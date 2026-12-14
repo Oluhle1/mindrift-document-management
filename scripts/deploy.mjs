@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process'
-import {existsSync,writeFileSync,readFileSync,mkdirSync} from 'node:fs'
+import {existsSync,writeFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 process.chdir(fileURLToPath(new URL('../',import.meta.url)))
 const wrangler=(...args)=>execFileSync(process.platform==='win32'?'npx.cmd':'npx',['--yes','wrangler@4',...args],{stdio:'inherit',shell:process.platform==='win32'})
@@ -13,8 +13,7 @@ if(!existsSync('accounts.js')){
  if(result.stderr.length)writeFileSync('logins.txt',result.stderr,{mode:0o600,flag:'wx'})
  writeFileSync('accounts.js',result.stdout,{mode:0o600,flag:'wx'})
 }
-mkdirSync('dist/server',{recursive:true})
-writeFileSync('dist/server/index.js',['accounts.js','worker/index.js','ui.js'].map(f=>readFileSync(f,'utf8')).join('\n'))
+await import('./build-server.mjs')
 if(dry)wrangler('deploy','--dry-run')
 else{
  wrangler('deploy')
