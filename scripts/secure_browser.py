@@ -1,0 +1,53 @@
+"""Exercise password login and independent reviewer sessions in Chrome."""
+from playwright.sync_api import sync_playwright
+from integration import accounts, sample, run
+import integration, tempfile
+
+with tempfile.TemporaryDirectory() as tmp, sync_playwright() as w:
+    integration.tmp=tmp
+    proc=run()
+    try:
+        browser=w.chromium.launch(channel='chrome')
+        def workspace(role):
+            page=browser.new_page()
+            page.set_default_timeout(12000)
+            page.goto('http://localhost:39102/')
+            page.locator('[name=role]').select_option(role)
+            page.locator('[name=password]').fill(accounts[role])
+            page.get_by_role('button',name='Sign in →').click()
+            page.locator('nav').wait_for()
+            return page
+        admin=workspace('Admin')
+        admin.get_by_text('+ Upload',exact=True).click()
+        admin.locator('input[type=file]').set_input_files(dict(name='invoice.pdf',mimeType='application/pdf',buffer=sample('Tax Invoice Number: INV-401')))
+        admin.get_by_text('Read document →',exact=True).click()
+        assert admin.locator('[name=number]').input_value()=='INV-401'
+        admin.get_by_role('button',name='Submit').click()
+        admin.get_by_text('Pending',exact=True).wait_for()
+        for role in ('Reviewer','Manager','Finance'):
+            page=workspace(role)
+            page.get_by_text('Inbox · 1',exact=True).click()
+            page.get_by_role('heading',name='Waiting for you').wait_for()
+            page.get_by_text('Open ↗').click()
+            page.get_by_role('button',name='Approve',exact=True).click()
+            page.locator('table').wait_for()
+        viewer=workspace('Viewer')
+        viewer.get_by_text('Approved',exact=True).wait_for()
+        assert not viewer.get_by_text('+ Upload').count()
+        viewer.get_by_text('Reports',exact=True).click()
+        viewer.locator('select[name=mode]').select_option('VAT report')
+        viewer.locator('input[name=vendor]').fill('acme')
+        viewer.locator('input[name=min]').fill('1149')
+        viewer.locator('input[name=max]').fill('1150')
+        viewer.locator('select[name=status]').select_option('Approved')
+        viewer.locator('input[name=from]').fill('2026-12-14')
+        viewer.locator('input[name=to]').fill('2026-12-14')
+        viewer.get_by_text('Apply filters').click()
+        viewer.get_by_role('heading',name='VAT report').wait_for()
+        assert viewer.locator('span.s4').count()==1
+        viewer.locator('input[name=min]').fill('1151')
+        viewer.get_by_text('Apply filters').click()
+        viewer.get_by_text('No documents here yet.').wait_for()
+        print('Five password sessions, uploaded PDF, notification, approval and all filters passed')
+    finally:
+        proc.terminate();proc.wait()

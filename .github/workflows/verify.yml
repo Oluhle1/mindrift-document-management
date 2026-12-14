@@ -28,5 +28,6 @@ jobs:
           sudo apt-get install -y poppler-utils tesseract-ocr fonts-dejavu-core
           python -m pip install httpx reportlab pillow
           python scripts/integration.py
+          python scripts/secure_browser.py
       - name: Validate Cloudflare bundle without publishing
         run: node scripts/deploy.mjs --check

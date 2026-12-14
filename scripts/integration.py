@@ -45,48 +45,49 @@ def sample(title,scan=False):
 def upload(content,ok=True,role='Admin',png=False):
     return post(role,'upload',ok,files={'file':('a.png' if png else 'a.pdf',content,'image/png' if png else 'application/pdf')},data={'text':'Invoice # SPOOF-1 Total 99'})
 sessions={}
-with tempfile.TemporaryDirectory() as tmp:
-    proc=run()
-    try:
-        for role in accounts:login(role)
-        assert requests.Client(trust_env=False).get(base+'/state').json()=={}
-        assert 'data-ocr=server' in requests.Client(trust_env=False).get(base).text
-        post('Viewer','login',False,json=dict(role='Admin',password='wrong'))
-        invoice=sample('Tax Invoice Number: INV-401')
-        upload(invoice,False,'Viewer')
-        upload(b'plain text',False)
-        upload(b'%PDF-1.4 invalid',False)
-        upload(sample('Quotation 700'),False)
-        upload(b'x'*5242881,False)
-        doc=upload(invoice)['id']
-        upload(invoice,False)
-        assert not rows('Viewer')
-        d=rows('Admin')[0]
-        assert [d[k] for k in ['number','vendor','date','amount','vat']]==['INV-401','Acme Trading','2026-12-14',115000,15000],d
-        fields=dict(kind='Invoice',number='INV-401',vendor=d['vendor'],date=d['date'],amount='1150',vat='150')
-        def decide(role,rev,action,ok=True,comment=''):
-            return post(role,'decision',ok,json=dict(id=doc,rev=rev,action=action,comment=comment,fields=fields))
-        decide('Admin',0,'Submit')
-        decide('Manager',1,'Approve',False)
-        decide('Viewer',1,'Approve',False)
-        decide('Reviewer',1,'Reject',False)
-        decide('Reviewer',1,'Reject',True,'Confirm VAT')
-        decide('Admin',2,'Submit')
-        decide('Reviewer',3,'Approve')
-        decide('Reviewer',3,'Approve',False)
-        decide('Manager',4,'Approve')
-        decide('Finance',5,'Approve')
-        assert rows('Viewer')[0]['stage']==4
-        assert sessions['Viewer'].get(base+'/file/'+doc).content==invoice
-        upload(sample('Credit Note Number: CN-402',True),png=True)
-        scan=rows('Admin')[0]
-        assert scan['kind']=='Credit note' and scan['amount']==115000 and scan['vat']==15000,scan
-        print('OCR result',scan['number'],scan['vendor'],scan['date'])
-        post('Admin','logout',json={})
-        assert sessions['Admin'].get(base+'/state').json()=={}
-        proc.terminate();proc.wait()
+if __name__=='__main__':
+    with tempfile.TemporaryDirectory() as tmp:
         proc=run()
-        assert rows('Viewer')[0]['stage']==4
-        print('Server authentication, real PDF, scan, rejection, access controls, files and persistence passed')
-    finally:
-        proc.terminate();proc.wait()
+        try:
+            for role in accounts:login(role)
+            assert requests.Client(trust_env=False).get(base+'/state').json()=={}
+            assert 'data-ocr=server' in requests.Client(trust_env=False).get(base).text
+            post('Viewer','login',False,json=dict(role='Admin',password='wrong'))
+            invoice=sample('Tax Invoice Number: INV-401')
+            upload(invoice,False,'Viewer')
+            upload(b'plain text',False)
+            upload(b'%PDF-1.4 invalid',False)
+            upload(sample('Quotation 700'),False)
+            upload(b'x'*5242881,False)
+            doc=upload(invoice)['id']
+            upload(invoice,False)
+            assert not rows('Viewer')
+            d=rows('Admin')[0]
+            assert [d[k] for k in ['number','vendor','date','amount','vat']]==['INV-401','Acme Trading','2026-12-14',115000,15000],d
+            fields=dict(kind='Invoice',number='INV-401',vendor=d['vendor'],date=d['date'],amount='1150',vat='150')
+            def decide(role,rev,action,ok=True,comment=''):
+                return post(role,'decision',ok,json=dict(id=doc,rev=rev,action=action,comment=comment,fields=fields))
+            decide('Admin',0,'Submit')
+            decide('Manager',1,'Approve',False)
+            decide('Viewer',1,'Approve',False)
+            decide('Reviewer',1,'Reject',False)
+            decide('Reviewer',1,'Reject',True,'Confirm VAT')
+            decide('Admin',2,'Submit')
+            decide('Reviewer',3,'Approve')
+            decide('Reviewer',3,'Approve',False)
+            decide('Manager',4,'Approve')
+            decide('Finance',5,'Approve')
+            assert rows('Viewer')[0]['stage']==4
+            assert sessions['Viewer'].get(base+'/file/'+doc).content==invoice
+            upload(sample('Credit Note Number: CN-402',True),png=True)
+            scan=rows('Admin')[0]
+            assert scan['kind']=='Credit note' and scan['amount']==115000 and scan['vat']==15000,scan
+            print('OCR result',scan['number'],scan['vendor'],scan['date'])
+            post('Admin','logout',json={})
+            assert sessions['Admin'].get(base+'/state').json()=={}
+            proc.terminate();proc.wait()
+            proc=run()
+            assert rows('Viewer')[0]['stage']==4
+            print('Server authentication, real PDF, scan, rejection, access controls, files and persistence passed')
+        finally:
+            proc.terminate();proc.wait()
