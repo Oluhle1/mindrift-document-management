@@ -27,8 +27,13 @@ try{
  copyFileSync('dist/server/index.js',join(stage,'app.js'))
  copyFileSync('worker/pages.mjs',join(stage,'entry.mjs'))
  const esbuild=createRequire(join(stage,'package.json'))('esbuild')
- await esbuild.build({absWorkingDir:stage,entryPoints:['entry.mjs'],bundle:true,conditions:['workerd'],
+ try{
+  await esbuild.build({absWorkingDir:stage,entryPoints:['entry.mjs'],bundle:true,conditions:['workerd'],
   platform:'browser',format:'esm',minify:true,outfile:'public/_worker.js'})
+ }finally{
+  // Release the native esbuild executable before Windows removes node_modules.
+  await esbuild.stop()
+ }
  console.log('Built Pages Worker with server-side PDF text extraction.')
  const settings={name,pages_build_output_dir:'./public',compatibility_date:config.compatibility_date,
   d1_databases:[{binding:'DB',database_name:'mindrift-payables-db',database_id:id}],
@@ -41,4 +46,11 @@ try{
  }
  run('deploy','public','--project-name',name,'--branch','main')
  console.log('Open the production pages.dev domain listed in Cloudflare Pages for '+name+'. Keep using the existing MindRift credentials.')
-}finally{rmSync(stage,{recursive:true,force:true})}
+}finally{
+ try{
+  rmSync(stage,{recursive:true,force:true,maxRetries:6,retryDelay:200})
+ }catch(error){
+  // Cleanup must not mask the result of the actual deployment.
+  console.warn('Temporary folder cleanup failed ('+error.code+'). Remove this folder after the process closes:',stage)
+ }
+}
