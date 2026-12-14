@@ -5,3 +5,6 @@ accounts.js
 .wrangler/
 logins.txt
 node_modules/
+data/
+.env*
+__pycache__/

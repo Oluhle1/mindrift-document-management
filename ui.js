@@ -192,7 +192,8 @@ document.onsubmit=async e=>{
  else if(page==='Reports'){filters=v;return report()}
  else if(page==='Upload'){
  $('#progress').textContent='Reading document… Scans may take a minute.'
- fd.set('text',await read(v.file))
+ if(v.file.size>5242880)throw Error('Maximum 5 MB')
+ if(!head.dataset.ocr)fd.set('text',await read(v.file))
  const {id}=await api('upload',fd)
  return await load('Documents',id)
  }

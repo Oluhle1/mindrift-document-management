@@ -6,11 +6,11 @@ const digest=async b=>hex(await crypto.subtle.digest('SHA-256',b))
 const check=(ok,msg='Access denied')=>{if(!ok)throw new Error(msg)}
 const json=(data,cookie)=>Response.json(data,{headers:{'Cache-Control':'no-store',...(cookie?{'Set-Cookie':'sid='+cookie+'; Path=/; HttpOnly; Secure; SameSite=Strict'}:{})}})
 export default {fetch:handle}
-async function handle(req,{DB,FILES}){
+async function handle(req,{DB,FILES,readDocument}){
  try{
  const path=new URL(req.url).pathname, now=Date.now()
  const sql=(q,...p)=>DB.prepare(q).bind(...p)
- if(path==='/')return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'}})
+ if(path==='/')return new Response(readDocument?html.replace('<header>', '<header data-ocr=server>'):html,{headers:{'Content-Type':'text/html;charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'}})
  const sid=req.headers.get('cookie')?.match(/(?:^|; )sid=([\w-]+)/)?.[1]||''
  const token=await digest(encode(sid))
  const user=(await sql('SELECT role FROM sessions WHERE token=? AND expires>?',token,now).first())?.role
@@ -28,11 +28,12 @@ async function handle(req,{DB,FILES}){
  check(req.method==='POST'&&req.headers.get('X-DMS')==='1')
  check(Number(req.headers.get('content-length')||0)<5500000,'File too large')
  if(path==='/login'){
+ await sql('DELETE FROM sessions WHERE expires<?',now).run()
  const {role,password}=await req.json()
  const ip=req.headers.get('cf-connecting-ip')||'local'
  await sql('DELETE FROM attempts WHERE untiltime<?',now).run()
  const a=await sql('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(ip) DO UPDATE SET count=count+1 RETURNING count',ip,now+60000).first()
- check(a.count<=25,'Try again in one minute')
+ check(a.count<=60,'Try again in one minute')
  const key=await crypto.subtle.importKey('raw',encode(password),'PBKDF2',false,['deriveBits'])
  check(hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:encode(role),iterations:100000},key,256))===hashes[role],'Invalid login')
  const s=crypto.randomUUID()
@@ -41,15 +42,17 @@ async function handle(req,{DB,FILES}){
  }
  check(user)
  if(path==='/logout'){await sql('DELETE FROM sessions WHERE token=?',token).run();return json({},'')}
+ check(['/decision','/upload'].includes(path))
  check(user!=='Viewer')
  const event=(action,comment='',stage=0)=>({user,action,comment,stage,time:new Date().toISOString()})
  if(path==='/upload'){
- const form=await req.formData(),f=form.get('file'),raw=form.get('text')
+ const form=await req.formData(),f=form.get('file')
  check(f?.size>0&&f.size<=5242880,'Maximum 5 MB')
  const b=await f.arrayBuffer(),id=await digest(b),sig=hex(b.slice(0,8))
  const type=sig.startsWith('255044462d')?'application/pdf':sig.startsWith('ffd8ff')?'image/jpeg':sig==='89504e470d0a1a0a'?'image/png':''
  check(type&&type===f.type,'Upload a PDF, JPEG or PNG')
  check(!await sql('SELECT id FROM docs WHERE id=?',id).first(),'Duplicate file')
+ const raw=readDocument?await readDocument(b,type):form.get('text')
  check(typeof raw==='string'&&/\b(invoice|credit\s*note)\b/i.test(raw)&&/\b(total|amount|vat|balance)\b/i.test(raw)&&/\d/.test(raw),'Could not identify an invoice or credit note')
  await FILES.put(id,b,{httpMetadata:{contentType:type}})
  await sql('INSERT INTO docs VALUES(?,?,0,NULL,?,?,0)',id,user,JSON.stringify(extract(raw)),JSON.stringify([event('Uploaded')])).run()
