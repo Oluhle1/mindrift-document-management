@@ -8,3 +8,8 @@ node_modules/
 data/
 .env*
 __pycache__/
+.dev.vars*
+wrangler.json.bak
+*.log
+.DS_Store
+Thumbs.db
