@@ -25,7 +25,7 @@ function blockedDocument(raw){
  const text=String(raw).normalize('NFKC').replace(/\r/g,'\n').replace(/[‐‑–—]/g,'-')
  const lines=text.split('\n').map(l=>l.trim().replace(/^[#*|_\s]+/,'').replace(/[ \t]+/g,' ')).filter(Boolean)
  const header=lines.slice(0,24).join('\n').slice(0,2500)
- const other=/^(?:(?:bank|account|customer|monthly|vendor|supplier|credit card) statement|statement(?: of account[s]?)?|(?:payment|cash|sales|tax|official)?\s*receipt|proof of payment|remittance advice|delivery note|packing slip|(?:sales|purchase) order(?!\s*(?:no\b|number\b|ref\b|#|:))|quotation|quote|estimate|order confirmation|debit note|payslip)\b/im
+ const other=/^(?:(?:bank|account|customer|monthly|vendor|supplier|credit card) statement|statement(?: of account[s]?)?|(?:payment|cash|sales|tax|official)?\s*receipt(?!\s*(?:no\b|number\b|nr\b|ref\b|reference\b|#|:))|proof of payment|remittance advice|delivery note(?!\s*(?:no\b|number\b|nr\b|ref\b|reference\b|#|:))|packing slip|(?:sales|purchase) order(?!\s*(?:no\b|number\b|ref\b|reference\b|#|:))|quotation(?!\s*(?:no\b|number\b|nr\b|ref\b|reference\b|#|:))|quote(?!\s*(?:no\b|number\b|nr\b|ref\b|reference\b|#|:))|estimate(?!\s*(?:no\b|number\b|nr\b|ref\b|reference\b|#|:))|order confirmation|debit note|payslip)\b/im
  if(other.test(header)||/\b(?:pro[ -]?forma|draft invoice|invoice template|not (?:a |an )?(?:tax )?invoice|cancelled invoice)\b/i.test(header))return true
  const heading=/^(?:(?:original|copy|duplicate|commercial|vat|tax|retail|sales|simplified|standard)\s+)*(?:invoice|credit[ -]?note)\b(?!\s+(?:reference|ref\b|date|summary|statement|list|history|payment|receipt|reminder|details|query|request|copy request|balance))/i
  const first=header.split('\n').findIndex(line=>heading.test(line))
@@ -158,7 +158,7 @@ async function cloudRead(AI,bytes,type){
     .replace(/\b(total|amount due|amount payable|balance due|credit amount|amount credited)\s*:?\s*(R|ZAR)?\s*(?=[-(]?\d)/gi,'$1: $2 ')
     .replace(/\b(tax|vat|commercial)\s*\n\s*invoice\b/gi,'$1 Invoice')
     .replace(/\bcredit\s*\n\s*note\b/gi,'Credit Note')
-   const header=text.slice(0,2500).replace(/[ \t]+(?=(?:account statement|statement of account|payment receipt|receipt|quotation|quote|purchase order|delivery note|pro[ -]?forma invoice)\b)/gi,'\n')
+   const header=text.slice(0,2500).replace(/[ \t]+(?=(?:account statement|statement of account|payment receipt|quotation|purchase order|delivery note|pro[ -]?forma invoice)\s*$)/gim,'\n')
    text=header+text.slice(2500)
    try{sourceKind=issuedKind(text)}
    catch(error){

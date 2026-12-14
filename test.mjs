@@ -193,3 +193,7 @@ for(const title of ['ACCOUNT STATEMENT','PAYMENT RECEIPT','QUOTATION','PURCHASE 
  const data='Example Ltd '+title+'\nTax Invoice 403\nTotal R 115.00'
  await assert.rejects(()=>cloud({run:unavailable,toMarkdown:async()=>({data})},new ArrayBuffer(8),'application/pdf'),/Only issued/)
 }
+const referenced=await cloud({run:unavailable,toMarkdown:async()=>({data:'Contents\nPage 1\nDurban Office Supplies (Pty) Ltd\nTAX INVOICE\nInvoice number: INV-5501\nInvoice date: 14 December 2026\nPurchase order no: PO-220\nTotal incl. VAT: R 1,150.00\nThis document is a tax invoice, not a receipt.\nQuote ref: Q-19 is closed.'})},new ArrayBuffer(8),'application/pdf')
+assert.equal(referenced.kind,'Invoice')
+assert.equal(referenced.number,'INV-5501')
+assert.equal(referenced.amount,115000)

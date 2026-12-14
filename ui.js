@@ -57,7 +57,7 @@ function issuedKind(raw){
  const lines=text.split('\n').map(l=>l.trim().replace(/^[#*|_\s]+/,'').replace(/[ \t]+/g,' ')).filter(Boolean)
  const header=lines.slice(0,24).join('\n').slice(0,2500)
  // An order number on an invoice is a reference, not an order heading.
- const other=/^(?:(?:bank|account|customer|monthly|vendor|supplier|credit card) statement|statement(?: of account[s]?)?|(?:payment|cash|sales|tax|official)?\s*receipt|proof of payment|remittance advice|delivery note|packing slip|(?:sales|purchase) order(?!\s*(?:no\b|number\b|ref\b|#|:))|quotation|quote|estimate|order confirmation|debit note|payslip)\b/im
+ const other=/^(?:(?:bank|account|customer|monthly|vendor|supplier|credit card) statement|statement(?: of account[s]?)?|(?:payment|cash|sales|tax|official)?\s*receipt(?!\s*(?:no\b|number\b|nr\b|ref\b|reference\b|#|:))|proof of payment|remittance advice|delivery note(?!\s*(?:no\b|number\b|nr\b|ref\b|reference\b|#|:))|packing slip|(?:sales|purchase) order(?!\s*(?:no\b|number\b|ref\b|reference\b|#|:))|quotation(?!\s*(?:no\b|number\b|nr\b|ref\b|reference\b|#|:))|quote(?!\s*(?:no\b|number\b|nr\b|ref\b|reference\b|#|:))|estimate(?!\s*(?:no\b|number\b|nr\b|ref\b|reference\b|#|:))|order confirmation|debit note|payslip)\b/im
  check(!other.test(header)&&!/\b(?:pro[ -]?forma|draft invoice|invoice template|not (?:a |an )?(?:tax )?invoice|cancelled invoice)\b/i.test(header),error)
  const heading=/^(?:(?:original|copy|duplicate|commercial|vat|tax|retail|sales|simplified|standard)\s+)*(invoice|credit[ -]?note)\b(?!\s+(?:reference|ref\b|date|summary|statement|list|history|payment|receipt|reminder|details|query|request|copy request|balance))/i
  const firstHeading=header.split('\n').findIndex(line=>heading.test(line))
