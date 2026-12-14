@@ -1,10 +1,22 @@
 # MindRift document management
 
-[Browser demo](https://oluhle1.github.io/mindrift-document-management/) · [Test runs](https://github.com/Oluhle1/mindrift-document-management/actions) · [Download source ZIP](https://github.com/Oluhle1/mindrift-document-management/archive/refs/heads/main.zip)
+Live site: https://mindrift-payables.azola-krweqe.workers.dev/
+
+[GitHub repository](https://github.com/Oluhle1/mindrift-document-management) · [Download source ZIP](https://github.com/Oluhle1/mindrift-document-management/archive/refs/heads/main.zip) · [Browser demo](https://oluhle1.github.io/mindrift-document-management/) · [Test runs](https://github.com/Oluhle1/mindrift-document-management/actions)
 
 ## Which version to evaluate
 
-The assessment requires the **Cloudflare Worker URL**. It serves both the UI and the API with password login, shared D1 records, private R2 originals and Workers AI. GitHub Pages is an independent demo with local IndexedDB and role switching. The Pages demo cannot authenticate users. Nothing in the demo is copied to Cloudflare.
+Use the live Cloudflare Worker URL above. It serves both the UI and the API with password login, shared D1 records, private R2 originals and Workers AI. Sign in with the five role passwords supplied separately. GitHub Pages is an independent demo with local IndexedDB and role switching. The Pages demo cannot authenticate users. Nothing in the demo is copied to Cloudflare.
+
+## Tech stack
+
+- Cloudflare Workers serves the website and the API.
+- Cloudflare D1 stores sessions, documents, revisions and the audit history.
+- Cloudflare R2 stores the original PDF, PNG and JPEG files.
+- Workers AI reads uploaded documents.
+- The interface is vanilla JavaScript. PDF and Excel exports load their libraries in the browser.
+- Node.js 24 builds the Worker, runs the tests and publishes with Wrangler.
+- GitHub Pages hosts only the role-switching demo.
 
 ## Publish the assessment version
 

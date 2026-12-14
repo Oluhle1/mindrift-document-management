@@ -3,7 +3,20 @@
   "main": "dist/server/index.js",
   "compatibility_date": "2026-01-01",
   "workers_dev": true,
-  "d1_databases": [{"binding":"DB","migrations_dir":"drizzle"}],
-  "r2_buckets": [{"binding":"FILES"}],
-  "ai": {"binding":"AI"}
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mindrift-payables-db",
+      "database_id": "f094a375-e446-44c8-8036-c4430ab90803",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "mindrift-payables-files"
+    }
+  ],
+  "ai": {"binding": "AI"}
 }
+
