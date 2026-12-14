@@ -1,4 +1,5 @@
 // Publish this installed MindRift Worker as a separate Cloudflare Pages project.
+import {createRequire} from 'node:module'
 import {execFileSync} from 'node:child_process'
 import {readFileSync,writeFileSync,existsSync,mkdirSync,mkdtempSync,copyFileSync,rmSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
@@ -19,7 +20,16 @@ const run=(...args)=>execFileSync(windows?'npx.cmd':'npx',['--yes','wrangler@4',
 try{
  await import('./build-server.mjs')
  mkdirSync(join(stage,'public'))
- copyFileSync('dist/server/index.js',join(stage,'public','_worker.js'))
+ // Install pinned build dependencies outside the public directory. Only the
+ // bundled Worker goes to Pages. Keep account hashes out of npm's install step.
+ writeFileSync(join(stage,'package.json'),'{"private":true,"type":"module"}')
+ execFileSync(windows?'npm.cmd':'npm',['install','--no-audit','--no-fund','--ignore-scripts','unpdf@3.1.0','esbuild@0.25.12'],{cwd:stage,stdio:'inherit',shell:windows})
+ copyFileSync('dist/server/index.js',join(stage,'app.js'))
+ copyFileSync('worker/pages.mjs',join(stage,'entry.mjs'))
+ const esbuild=createRequire(join(stage,'package.json'))('esbuild')
+ await esbuild.build({absWorkingDir:stage,entryPoints:['entry.mjs'],bundle:true,conditions:['workerd'],
+  platform:'browser',format:'esm',minify:true,outfile:'public/_worker.js'})
+ console.log('Built Pages Worker with server-side PDF text extraction.')
  const settings={name,pages_build_output_dir:'./public',compatibility_date:config.compatibility_date,
   d1_databases:[{binding:'DB',database_name:'mindrift-payables-db',database_id:id}],
   r2_buckets:[{binding:'FILES',bucket_name:bucket}],ai:{binding:'AI'}}
