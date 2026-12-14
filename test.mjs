@@ -61,3 +61,58 @@ assert.match(await cloud(ai,new ArrayBuffer(8),'application/pdf'),/Total: 12.50/
 assert.match(await cloud(ai,new ArrayBuffer(8),'image/png'),/VAT: 1.63/)
 await assert.rejects(()=>cloud({...ai,toMarkdown:async()=>({data:'Pro forma invoice and quotation 100'})},new ArrayBuffer(8),'application/pdf'))
 console.log('Cloud reader response handling passed with simulated AI responses')
+
+// Test access at the Worker boundary, independently of browser buttons.
+async function request(path,session='',body,origin='https://test'){
+ const headers={cookie:session,'X-DMS':'1'}
+ return app.fetch(new Request(origin+'/'+path,{headers,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined}),{DB,FILES:{get:()=>({body:'original',httpMetadata:{contentType:'application/pdf'}})}})
+}
+const state=async(session,origin)=> (await request('state',session,null,origin)).json()
+const signIn=async(role,prior='')=>{
+ const res=await request('login',prior,{role,password:logins[role]})
+ assert.equal(res.status,200)
+ const header=res.headers.get('Set-Cookie')
+ for(const attribute of ['__Host-sid=','HttpOnly','Secure','SameSite=Strict','Max-Age=28800','Path=/'])assert.ok(header.includes(attribute))
+ return header.split(';')[0]
+}
+assert.equal((await request('login','',{role:'Admin',password:logins.Viewer})).status,401)
+assert.equal((await request('login','',{role:'Unknown',password:'invalid'})).status,401)
+for(const path of ['upload','decision','file/'+id]){
+ assert.equal((await request(path,'',path.startsWith('file')?null:{})).status,401)
+}
+const sessions={}
+for(const role of Object.keys(logins)){
+ sessions[role]=await signIn(role)
+ assert.equal((await state(sessions[role])).user,role)
+ if(role!=='Admin')assert.equal((await request('upload',sessions[role],{role:'Admin'})).status,403)
+}
+const original=await signIn('Viewer')
+assert.deepEqual(await state(original,'https://second.example'),{})
+const renewed=await signIn('Manager',original)
+assert.deepEqual(await state(original),{})
+assert.equal((await state(renewed)).user,'Manager')
+const closed=await request('logout',renewed,{})
+assert.match(closed.headers.get('set-cookie'),/Max-Age=0/)
+assert.deepEqual(await state(renewed),{})
+const key='matrix'
+for(const [stage,allowed] of [[1,['Reviewer']],[2,['Manager']],[3,['Finance','Admin']]]){
+ for(const role of Object.keys(logins)){
+  db.prepare('INSERT OR REPLACE INTO docs VALUES(?,?,?,?,?,?,?)').run(key,'Admin',stage,'TESTMATRIX','{}','[]',0)
+  const visible=['Viewer','Admin',...allowed].includes(role)
+  assert.equal((await state(sessions[role])).docs.some(d=>d.id===key),visible)
+  assert.equal((await request('file/'+key,sessions[role])).status,visible?200:403)
+  for(const action of ['Approve','Reject']){
+   db.prepare("UPDATE docs SET stage=?,rev=0,history='[]' WHERE id=?").run(stage,key)
+   const reply=await request('decision',sessions[role],{id:key,rev:0,action,comment:'test',role:allowed[0]})
+   assert.equal(reply.status,allowed.includes(role)?200:403,role+' '+action+' '+stage)
+   const saved=db.prepare('SELECT rev FROM docs WHERE id=?').get(key)
+   assert.equal(saved.rev,allowed.includes(role)?1:0)
+  }
+ }
+}
+db.exec('UPDATE sessions SET expires=0')
+assert.deepEqual(await state(sessions.Admin),{})
+assert.equal((await request('upload',sessions.Admin,{})).status,401)
+db.exec('UPDATE attempts SET count=60,untiltime=9999999999999')
+assert.equal((await request('login','',{role:'Admin',password:logins.Admin})).status,429)
+console.log('All roles, 30 approval/rejection checks, file visibility, role claims, cookie rotation, expiry, logout and throttling passed')

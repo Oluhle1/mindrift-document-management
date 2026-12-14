@@ -24,8 +24,8 @@ def login(role):
     sessions[role]=requests.Client(trust_env=False)
     post(role,'login',json=dict(role=role,password=accounts[role]))
     # Requests restricts Secure cookies on loopback HTTP. Only this test client uses the copy.
-    token=sessions[role].cookies.get('sid')
-    sessions[role].headers['Cookie']='sid='+token
+    token=sessions[role].cookies.get('__Host-sid')
+    sessions[role].headers['Cookie']='__Host-sid='+token
 def rows(role):
     return sessions[role].get(base+'/state').json()['docs']
 def sample(title,scan=False):

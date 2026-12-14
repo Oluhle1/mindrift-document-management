@@ -3,9 +3,24 @@ const normalize=s=>s.toUpperCase().replace(/[^A-Z0-9]/g,'')
 const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('')
 const encode=s=>new TextEncoder().encode(s)
 const digest=async b=>hex(await crypto.subtle.digest('SHA-256',b))
-class InputError extends Error{}
-const check=(ok,msg='Access denied')=>{if(!ok)throw new InputError(msg)}
-const json=(data,cookie)=>Response.json(data,{headers:{'Cache-Control':'no-store',...(cookie?{'Set-Cookie':'sid='+cookie+'; Path=/; HttpOnly; Secure; SameSite=Strict'}:{})}})
+class InputError extends Error{
+ constructor(message,status=400){super(message);this.status=status}
+}
+const check=(ok,msg='Access denied',status=400)=>{if(!ok)throw new InputError(msg,status)}
+const permit=ok=>check(ok,'Access denied',403)
+const knownRole=role=>typeof role==='string'&&Object.hasOwn(hashes,role)
+const sessionSeconds=8*60*60
+const json=(data,cookie)=>{
+ const headers={'Cache-Control':'no-store'}
+ if(cookie!==undefined)headers['Set-Cookie']='__Host-sid='+cookie+'; Max-Age='+(cookie?sessionSeconds:0)+'; Path=/; HttpOnly; Secure; SameSite=Strict'
+ return Response.json(data,{headers})
+}
+function sameHash(actual,expected){
+ if(!expected||actual.length!==expected.length)return false
+ let mismatch=0
+ for(let i=0;i<actual.length;i++)mismatch|=actual.charCodeAt(i)^expected.charCodeAt(i)
+ return mismatch===0
+}
 export default {fetch:handle}
 async function cloudRead(AI,bytes,type){
  let text=''
@@ -47,9 +62,13 @@ async function handle(req,{DB,FILES,AI,readDocument}){
  const path=new URL(req.url).pathname, now=Date.now()
  const sql=(q,...p)=>DB.prepare(q).bind(...p)
  if(path==='/')return new Response(readDocument?html.replace('<header>', '<header data-ocr=server>'):html,{headers:{'Content-Type':'text/html;charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'}})
- const sid=req.headers.get('cookie')?.match(/(?:^|; )sid=([\w-]+)/)?.[1]||''
- const token=await digest(encode(sid))
- const user=(await sql('SELECT role FROM sessions WHERE token=? AND expires>?',token,now).first())?.role
+ // Bind the session to this deployment origin, including when two hosts use the same D1.
+ const sessionKey=s=>digest(encode(new URL(req.url).origin+'|'+s))
+ const sid=req.headers.get('cookie')?.match(/(?:^|;\s*)__Host-sid=([a-f0-9-]{36})(?:;|$)/)?.[1]
+ const token=sid?await sessionKey(sid):null
+ const account=token?(await sql('SELECT role FROM sessions WHERE token=? AND expires>?',token,now).first())?.role:null
+ const user=knownRole(account)?account:null
+ if(path!=='/login'&&path!=='/state')check(user,'Please sign in again.',401)
  if(path==='/state'){
  if(!user)return json({})
  const rows=(await DB.prepare('SELECT * FROM docs ORDER BY rowid DESC').all()).results
@@ -57,33 +76,34 @@ async function handle(req,{DB,FILES,AI,readDocument}){
  }
  if(path.startsWith('/file/')){
  const id=path.slice(6)
- check(user&&canReadDocument(user,await sql('SELECT owner,stage,history FROM docs WHERE id=?',id).first()))
+ permit(canReadDocument(user,await sql('SELECT owner,stage,history FROM docs WHERE id=?',id).first()))
  const f=await FILES.get(id)
  return new Response(f.body,{headers:{'Content-Type':f.httpMetadata.contentType,'Content-Disposition':'attachment; filename="original.'+f.httpMetadata.contentType.split('/')[1]+'"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
  }
- check(req.method==='POST'&&req.headers.get('X-DMS')==='1')
+ permit(req.method==='POST'&&req.headers.get('X-DMS')==='1')
  check(Number(req.headers.get('content-length')||0)<5500000,'File too large')
  if(path==='/login'){
  await sql('DELETE FROM sessions WHERE expires<?',now).run()
  const {role,password}=await req.json()
- check(typeof password==='string'&&password.length<=256&&Object.hasOwn(hashes,role),'Invalid login')
+ check(knownRole(role)&&typeof password==='string'&&password.length>0&&password.length<=256,'Invalid login',401)
  const ip=req.headers.get('cf-connecting-ip')||'local'
  await sql('DELETE FROM attempts WHERE untiltime<?',now).run()
  const a=await sql('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(ip) DO UPDATE SET count=count+1 RETURNING count',ip,now+60000).first()
- check(a.count<=60,'Try again in one minute')
+ check(a.count<=60,'Try again in one minute',429)
  const key=await crypto.subtle.importKey('raw',encode(password),'PBKDF2',false,['deriveBits'])
- check(hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:encode(role),iterations:100000},key,256))===hashes[role],'Invalid login')
+ const actual=hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:encode(role),iterations:100000},key,256))
+ check(sameHash(actual,hashes[role]),'Invalid login',401)
+ if(token)await sql('DELETE FROM sessions WHERE token=?',token).run()
  const s=crypto.randomUUID()
- await sql('INSERT INTO sessions VALUES(?,?,?)',await digest(encode(s)),role,now+28800000).run()
+ await sql('INSERT INTO sessions VALUES(?,?,?)',await sessionKey(s),role,now+sessionSeconds*1000).run()
  return json({},s)
  }
- check(user)
  if(path==='/logout'){await sql('DELETE FROM sessions WHERE token=?',token).run();return json({},'')}
  check(['/decision','/upload'].includes(path))
- check(user!=='Viewer')
+ permit(user!=='Viewer')
  const event=(action,comment='',stage=0)=>({user,action,comment,stage,time:new Date().toISOString()})
  if(path==='/upload'){
- check(user==='Admin','Only Admin can upload new documents')
+ permit(user==='Admin')
  const form=await req.formData(),f=form.get('file')
  check(f?.size>0&&f.size<=5242880,'Maximum 5 MB')
  const b=await f.arrayBuffer(),id=await digest(b),sig=hex(b.slice(0,8))
@@ -99,11 +119,12 @@ async function handle(req,{DB,FILES,AI,readDocument}){
  }
  const {id,rev,action,comment='',fields}=await req.json()
  const doc=await sql('SELECT * FROM docs WHERE id=?',id).first()
- check(doc&&doc.rev===rev,'Record changed. Refresh first.')
+ permit(canReadDocument(user,doc))
+ check(doc.rev===rev,'Record changed. Refresh first.',409)
  let {stage,num}=doc,data=JSON.parse(doc.data),history=JSON.parse(doc.history)
  check(typeof comment==='string'&&comment.length<=500,'Maximum 500 characters')
  if(action==='Submit'){
- check(doc.owner===user&&[0,-1].includes(stage))
+ permit(doc.owner===user&&[0,-1].includes(stage))
  const {vendor,date,number,kind,amount,vat}=fields
  check([vendor,number].every(x=>typeof x==='string'&&normalize(x)&&x.length<=100)&&/^\d{4}-\d\d-\d\d$/.test(date)&&new Date(date).toISOString().startsWith(date)&&['Invoice','Credit note'].includes(kind),'Check document details')
  check([vat,amount].every(x=>/^\d{1,10}(\.\d{1,2})?$/.test(x))&&+amount>0&&+vat<=+amount,'Enter positive gross and VAT (zero VAT allowed)')
@@ -114,14 +135,14 @@ async function handle(req,{DB,FILES,AI,readDocument}){
  data.flag=match.results.some(r=>{const d=JSON.parse(r.data);return normalize(d.vendor)===normalize(vendor)&&d.amount===data.amount})
  stage=1
  }else{
- check(stage>=1&&stage<=3&&(roles[stage]===user||stage===3&&user==='Admin'))
+ permit(stage>=1&&stage<=3&&(roles[stage]===user||stage===3&&user==='Admin'))
  check(action==='Approve'||action==='Reject'&&comment.trim(),'A rejection reason is required')
- if(action==='Approve')check(!history.some(e=>e.action==='Approve'&&e.user===user&&e.stage!==stage),'Separate approvers required')
+ if(action==='Approve')check(!history.some(e=>e.action==='Approve'&&e.user===user&&e.stage!==stage),'Separate approvers required',403)
  stage=action==='Approve'?stage+1:-1
  }
  history.push(event(action,comment,doc.stage))
  const result=await sql('UPDATE docs SET stage=?,num=?,data=?,history=?,rev=rev+1 WHERE id=? AND rev=?',stage,num,JSON.stringify(data),JSON.stringify(history),id,rev).run()
  check(result.meta.changes,'Record changed. Refresh first.')
  return json({})
- }catch(e){return Response.json({error:/UNIQUE/i.test(e.message)?'Duplicate number or file':e instanceof InputError?e.message:'Unable to process request. Check the file and try again.'},{status:400})}
+ }catch(e){return Response.json({error:/UNIQUE/i.test(e.message)?'Duplicate number or file':e instanceof InputError?e.message:'Unable to process request. Check the file and try again.'},{status:e instanceof InputError?e.status:400,headers:{'Cache-Control':'no-store'}})}
 }
