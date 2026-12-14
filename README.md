@@ -77,3 +77,9 @@ Only Admin can start new uploads. Previous uploaders retain access to their own 
 ### Upload checks
 
 Admin → Upload accepts one PDF, PNG or JPEG up to 5 MiB (5,242,880 bytes). The server checks the extension, declared type, file markers, document heading, reference or date and total before storing the original or creating a draft. A reference to an invoice on a statement, receipt or purchase order is insufficient. A valid invoice may include an order reference below its title. If the PDF model is unavailable only independently validated text can proceed. Image uploads need a readable matching title from the model. Unclear layouts can be rejected. Use a clear PNG or JPEG for scanned pages. These checks classify documents, not their authenticity.
+
+### Review and correct extraction
+
+On upload, review vendor, document number, issue date, gross including VAT and VAT amount against the downloadable original. Enter both amounts as positive values. Missing tax must be checked manually. Enter zero only for a confirmed zero-tax document. Amounts use integer cents and numeric dates use day/month/year or ISO order. An invoice total takes precedence over an outstanding balance. Credit notes use their own reference.
+
+Open Original extraction to compare initially read fields with saved values. The first submission preserves that snapshot for subsequent review and corrections. Older submitted documents without a snapshot cannot reconstruct their original extraction. Model output is validated, with field-level text fallback on searchable PDFs. An extraction is a suggestion and still requires verification.

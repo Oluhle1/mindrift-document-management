@@ -45,7 +45,7 @@ async function localApi(route,payload){
  check(form.getAll('file').length===1&&f instanceof Blob,'Select one document.')
  check(f.size>0&&f.size<=5242880,'Select a non-empty file up to 5 MiB.')
  const b=await f.arrayBuffer(),type=uploadType(f,b),id=await digest(b)
- const draft=extract(raw)
+ const draft={...extract(raw),reader:'Browser text / OCR'}
 
  return storeData('readwrite',(rows,docs,files)=>{
  check(!rows.some(d=>d.id===id),'Duplicate file')
@@ -63,11 +63,13 @@ async function localApi(route,payload){
  if(action==='Submit'){
  check(doc.owner===user&&[0,-1].includes(stage))
  const {vendor,date,number,kind,amount,vat}=fields
+ check(issueDate(date)===date&&date,'Enter a valid document date')
  check([vendor,number].every(x=>typeof x==='string'&&normalize(x)&&x.length<=100)&&/^\d{4}-\d\d-\d\d$/.test(date)&&new Date(date).toISOString().startsWith(date)&&['Invoice','Credit note'].includes(kind),'Check document details')
  check([vat,amount].every(x=>/^\d{1,10}(\.\d{1,2})?$/.test(x))&&+amount>0&&+vat<=+amount,'Enter positive gross and VAT (zero VAT allowed)')
  num=normalize(number)
  const sign=kind==='Invoice'?1:-1
- data={vendor,date,number,kind,amount:sign*Math.round(amount*100),vat:sign*Math.round(vat*100)}
+ const original=data.original||(doc.stage===0?data:null)
+ data={vendor:vendor.trim(),date,number:number.trim(),kind,amount:sign*Math.round(amount*100),vat:sign*Math.round(vat*100),original}
  check(!rows.some(d=>d.id!==id&&d.num===num),'Duplicate document number')
  const match={results:rows.filter(d=>d.id!==id&&d.num)}
  data.flag=match.results.some(r=>{const d=JSON.parse(r.data);return normalize(d.vendor)===normalize(vendor)&&d.amount===data.amount})

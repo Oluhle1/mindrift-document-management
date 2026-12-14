@@ -25,7 +25,16 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as w:
         assert admin.locator('[name=file]').is_visible()
         admin.locator('input[type=file]').set_input_files(dict(name='invoice.pdf',mimeType='application/pdf',buffer=sample('Tax Invoice Number: INV-401')))
         admin.get_by_text('Read document →',exact=True).click()
-        assert admin.locator('[name=number]').input_value()=='INV-401'
+        extracted={'vendor':'Acme Trading','number':'INV-401','date':'2026-12-14','amount':'1150.00','vat':'150.00'}
+        corrected={'vendor':'Acme Supplies','number':'INV-401A','date':'2026-12-13','amount':'1149.50','vat':'149.50'}
+        for key,value in extracted.items():
+            box=admin.locator(f'[name={key}]')
+            assert box.input_value()==value,(key,box.input_value())
+            box.fill(corrected[key])
+        admin.locator('[name=vat]').fill('')
+        admin.get_by_role('button',name='Submit').click()
+        assert admin.locator('[name=vat]').is_visible()
+        admin.locator('[name=vat]').fill(corrected['vat'])
         admin.get_by_role('button',name='Submit').click()
         admin.get_by_text('Pending',exact=True).wait_for()
         for role in ('Reviewer','Manager','Finance'):
@@ -36,6 +45,12 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as w:
             assert bool(page.get_by_text('Reports',exact=True).count())==(role=='Finance')
             page.get_by_text('Inbox · 1',exact=True).wait_for()
             page.get_by_text('Open ↗').click()
+            for key,value in corrected.items():
+                box=page.locator(f'[name={key}]')
+                assert box.input_value()==value and box.is_disabled(),key
+            page.locator('details summary').click()
+            for index,value in enumerate(extracted.values()):
+                assert page.locator('details tr').nth(index+1).locator('td').nth(1).inner_text()==value
             page.get_by_role('button',name='Approve',exact=True).click()
             page.locator('[role=status]').wait_for()
             page.get_by_text('Inbox · 0',exact=True).wait_for()
@@ -52,7 +67,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as w:
         viewer.locator('input[name=min]').fill('1149')
         viewer.locator('input[name=max]').fill('1150')
         viewer.locator('select[name=status]').select_option('Approved')
-        viewer.locator('input[name=from]').fill('2026-12-14')
+        viewer.locator('input[name=from]').fill('2026-12-13')
         viewer.locator('input[name=to]').fill('2026-12-14')
         viewer.get_by_text('Apply filters').click()
         viewer.get_by_role('heading',name='VAT report').wait_for()

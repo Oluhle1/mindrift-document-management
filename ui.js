@@ -51,19 +51,64 @@ function issuedKind(raw){
  check(/\b\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}\b|\b(?:invoice|credit[ -]?note|document|inv|cn)\s*(?:number|no\.?|nr|#|ref|:)?\s*[:#-]?\s*[A-Z0-9/_-]*\d|\b(?:number|no\.?)\s*[:#]?\s*[A-Z0-9/_-]*\d/i.test(text),error)
  return kind
 }
+function issueDate(value){
+ const months='jan feb mar apr may jun jul aug sep oct nov dec'.split(' ')
+ const match=String(value??'').match(/\b(?:(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})|(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})|(\d{1,2})[\s-]+([a-z]{3,9})[,\s-]+(\d{4})|([a-z]{3,9})\s+(\d{1,2}),?\s+(\d{4}))\b/i)
+ if(!match)return ''
+ const y=match[1]||match[6]||match[9]||match[12]
+ const m=match[2]||match[5]||months.indexOf((match[8]||match[10]).slice(0,3).toLowerCase())+1
+ const day=match[3]||match[4]||match[7]||match[11]
+ const iso=[y,String(m).padStart(2,'0'),day.padStart(2,'0')].join('-')
+ const date=new Date(iso+'T00:00:00Z')
+ return Number.isFinite(date.valueOf())&&date.toISOString().startsWith(iso)?iso:''
+}
+function readCents(value){
+ if(typeof value!=='string'&&typeof value!=='number')return null
+ const s=String(value).trim().replace(/^(?:ZAR|R)\s*/i,'').replace(/[\s()−-]/g,'')
+ if(!/^(?:\d{1,10}|\d{1,3}(?:[,.]\d{3})+)(?:[.,]\d{1,2})?$/.test(s))return null
+ const decimal=s.match(/[.,](\d{1,2})$/)
+ const whole=(decimal?s.slice(0,-decimal[0].length):s).replace(/[,.]/g,'')
+ if(whole.length>10)return null
+ return Number(whole)*100+Number((decimal?.[1]||'').padEnd(2,'0'))
+}
 function extract(raw){
- const lines=raw.split(/\n/).map(s=>s.trim()).filter(Boolean)
- const credit=issuedKind(raw)==='Credit note'
- const date=raw.match(/\b(\d{4})[-/.](\d\d)[-/.](\d\d)\b/)||raw.match(/\b(\d\d)[-/.](\d\d)[-/.](\d{4})\b/)
- const number=raw.match(/(?:invoice|credit\s*note)\s*(?:number|no\.?|#|nr)\s*[:#-]?\s*([a-z0-9][a-z0-9 ./_-]{0,50})$/im)?.[1]?.trim()||raw.match(/(?:invoice|credit\s*note|document|inv)\s*(?:number|no\.?|#|ref|nr)\s*[:#-]?\s*([a-z0-9/-]*\d[a-z0-9/-]*)/i)?.[1]||raw.match(/\b(?:INV|CN)[- /]?\d+\b/i)?.[0]||''
- function money(re){
- for(const l of [...lines].reverse())if(re.test(l)){
- const x=l.match(/\d+(?:[ ,]\d{3})*(?:[.,]\d\d)?/g)?.at(-1)
- if(x)return x.replace(/,(\d\d)$/,'.$1').replace(/[ ,]/g,'')
+ const kind=issuedKind(raw)
+ const credit=kind==='Credit note'
+ const lines=raw.normalize('NFKC').split(/[\r\n]+/).map(x=>x.trim()).filter(Boolean)
+ const vendorLabel=/^(?:supplier|vendor|seller|issued by|from|trading as)(?: name)?\s*[:\-]\s*(.+)$/i
+ const labelled=lines.map(l=>l.match(vendorLabel)?.[1]).find(Boolean)
+ const company=lines.slice(0,5).find(l=>/[a-z]{2}/i.test(l)&&!/\b(invoice|credit|date|bill to|customer|address|vat|tax|total|amount|buyer|number|due|reference|sold to|order|tel|reg|email|account|balance|page|from|vendor|supplier)\b|[@:]/i.test(l))
+ const vendor=(labelled||company||'').split(/\s{2,}|\s+\|\s+/)[0].trim()
+ const dateLines=lines.filter(l=>!/\b(due date|due by|due on|payment date|order date|delivery date|original invoice|pay by)\b/i.test(l))
+ const labelledDate=lines.map(l=>l.match(credit?/\b(?:credit[ -]?note date|issue date|date of issue)\s*[:\-]?\s*(.*)/i:/\b(?:invoice date|issue date|date of issue)\s*[:\-]?\s*(.*)/i)?.[1]).map(issueDate).find(Boolean)
+ const date=labelledDate||dateLines.filter(l=>/^date\b/i.test(l)).map(issueDate).find(Boolean)||dateLines.map(issueDate).find(Boolean)||''
+ const prefix=credit?/^(?:tax\s+)?(?:credit[ -]?note|cn)\b/i:/^(?:(?:original|commercial|sales|tax|vat)\s+)*(?:invoice|inv)\b/i
+ function reference(l){
+  const clean=l.split(/\s{2,}(?=[A-Za-z]+[ :])|\s+\b(?:date|invoice date|due date|purchase order|vat|total)\b/i)[0]
+  const ref=clean.replace(/^(?:number|no\.?|nr|reference|ref)?\s*[:#-]?\s*/i,'').trim()
+  return ref.length<=100&&/\d/.test(ref)&&!issueDate(ref)&&/^[a-z0-9][a-z0-9._/ -]*$/i.test(ref)?ref:''
  }
- return ''
+ const number=lines.filter(l=>prefix.test(l)).map(l=>reference(l.replace(prefix,'').trim())).find(Boolean)||
+  lines.filter(l=>/^(?:document\s+)?(?:number|no\.?|nr|#)\s*[:#-]?\s*/i.test(l)).map(l=>reference(l.replace(/^document\s+/i,''))).find(Boolean)||
+  raw.match(credit?/\bCN[- /]?\d+\b/i:/\bINV[- /]?\d+\b/i)?.[0]||''
+ function money(labels,skip){
+  for(const label of labels){
+   for(let i=lines.length-1;i>=0;i--){
+    const line=lines[i]
+    if(skip.test(line)||!label.test(line))continue
+    const tail=line.slice(line.match(label).index+line.match(label)[0].length)
+    const cleaned=tail.replace(/\d+(?:[.,]\d+)?\s*%/g,'')
+    const next=lines[i+1]||''
+    const val=(!/\d/.test(cleaned)&&/^(?:R|ZAR)?\s*[-(]?\s*\d[\d ,.]*\)?$/i.test(next))?next:cleaned
+    const last=val.match(/\d+(?:[ .,'\u00a0]\d{3})*(?:[.,]\d{1,2})?/g)?.at(-1)
+    if(last)return readCents(last.replaceAll("'",''))
+   }
+  }
+  return null
  }
- return {kind:credit?'Credit note':'Invoice',vendor:raw.match(/(?:supplier|vendor|from)\s*:\s*([^\n]+)/i)?.[1]||lines.find(l=>!/(invoice|credit note|\d)/i.test(l))||'',number,date:date?(date[1].length===4?date.slice(1):date.slice(1).reverse()).join('-'):'',amount:Math.round(100*money(/\b(?:grand total|total|amount due|balance due)\b/i)),vat:Math.round(100*money(/^(?!.*(?:incl|excl|total due)).*\b(?:vat|tax)\b(?!\s*(?:no|invoice|number|reg))/i))}
+ const amount=money([/\b(?:grand total|total incl(?:usive)?\.?(?: of)? vat|gross total|invoice total|total payable|credit amount|amount credited)\b/i,/\btotal\b/i,/\b(?:amount due|balance due|amount payable)\b/i],/\b(?:sub\s*total|total vat|total tax|total excl\w*|total paid|total before|vat total|tax total|total discount|total quantity)\b/i)
+ const vat=money([/\b(?:total vat|vat amount|vat total|tax amount|total tax)\b/i,/^(?:vat|tax|output vat|value added tax)\b/i],/\b(?:registration|reg|number|no|invoice|inclusive|exclusive|id)\b/i)
+ return {vendor,number,kind,date,amount:amount||null,vat}
 }
 const html='<!doctype html><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>MindRift · Payables</title><style>'+String.raw`
 *{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#183830;font:15px/1.55 system-ui}header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#113a32;color:white;padding:18px 6%}b.logo{font: bold 29px Georgia;letter-spacing:-1px;margin-right:24px}b.logo:before{content:"◩";color:#dbfb76;margin-right:10px}main{width:min(1120px,92%);margin:42px auto}h1{font:normal clamp(32px,5vw,48px) Georgia;letter-spacing:-1.5px;margin:12px 0 26px}h2{font:24px Georgia}button,input,select{font:inherit;border:1px solid #d7dfd7;border-radius:9px;padding:10px 14px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{box-shadow:0 0 0 2px #91ae83}nav button,header button{background:none;border:0;color:#e0eae5}button.active,.primary{background:#d8f77b;color:#153a31;border-color:transparent}.end{margin-left:auto}.panel,article{background:white;padding:24px;border-radius:16px;border:1px solid #e0e5dd;margin-bottom:18px;overflow:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:15px}article strong{display:block;font:30px Georgia;margin-top:10px}small,label{color:#526960;font-size:13px}input,select{display:block;width:100%;margin:6px 0 14px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}td,th{padding:15px 12px;border-bottom:1px solid #edf0eb}th{font-size:13px;color:#60746b}span{padding:5px 10px;border-radius:18px;font-size:13px;background:#fff1cf;color:#79540a}.s4{background:#dcf6e6;color:#146243}.red,.s-1{color:#b03328}a{color:#176348}.login{max-width:440px;margin:8vh auto;padding:36px}.hero{background:#17493e;color:white}.hero small{color:#dcf77b}#err{color:#ae3224;font-weight:bold}#err:not(:empty){padding:16px;background:#ffede8;margin-bottom:14px}progress{accent-color:#42735e}hr{border:0;border-bottom:1px solid #eee}
@@ -125,13 +170,20 @@ async function load(p,id){
 }
 const total=(rows,k='amount')=>rows.reduce((a,d)=>a+d[k],0)
 function cards(rows,title,all=rows){return `<div class="grid"><article class="hero"><small>${title}</small><strong>${money(total(rows))}</strong></article><article><small>Net VAT</small><strong>${money(total(rows,'vat'))}</strong></article><article><small>Pending approval</small><strong>${all.filter(d=>status(d)==='Pending').length}</strong></article></div>`}
-function table(rows){return `<div class="panel">${rows.length?`<table><tr><th>Document</th><th>Vendor</th><th>Date</th><th>Gross</th><th>Status</th><th>Next</th><th></th></tr>${rows.map(d=>`<tr><td>${esc(d.number)||'Draft'}<br><small>${d.kind}</small></td><td>${esc(d.vendor)}${d.flag?' ⚠':''}</td><td>${esc(d.date)}</td><td class="${d.amount<0?'red':''}">${money(d.amount)}</td><td><span class="s${d.stage}">${status(d)}</span></td><td>${next(d)}</td><td><button data-id="${d.id}">Open ↗</button></td></tr>`).join('')}</table>`:'No documents here yet.'}</div>`}
+function table(rows){return `<div class="panel">${rows.length?`<table><tr><th>Document</th><th>Vendor</th><th>Date</th><th>Gross</th><th>Status</th><th>Next</th><th></th></tr>${rows.map(d=>`<tr><td>${esc(d.number)||'Draft'}<br><small>${d.kind}</small></td><td>${esc(d.vendor)}${d.flag?' ⚠':''}</td><td>${esc(d.date)}</td><td class="${d.amount<0?'red':''}">${d.amount==null?'Check amount':money(d.amount)}</td><td><span class="s${d.stage}">${status(d)}</span></td><td>${next(d)}</td><td><button data-id="${d.id}">Open ↗</button></td></tr>`).join('')}</table>`:'No documents here yet.'}</div>`}
 function detail(d){
  const edit=d.stage<1&&d.owner===user
+ const initial=d.original||(d.stage===0?d:null)
+ const labels={vendor:'Vendor',number:d.kind==='Credit note'?'Credit note number':'Invoice number',date:'Issue date',amount:'Gross including VAT (R)',vat:'VAT amount (R)'}
+ const show=(doc,k)=>['amount','vat'].includes(k)&&doc[k]!=null?(Math.abs(doc[k])/100).toFixed(2):doc[k]??''
+ const missing=Object.keys(labels).filter(k=>show(d,k)==='')
+ const field=(k,type='text')=>input(k,labels[k]+(edit&&missing.includes(k)?' · Enter value':''),show(d,k),type)
+ const comparison=initial?'<details class="panel"><summary>Original extraction · '+esc(initial.reader||'Document')+'</summary><table><tr><th>Field</th><th>Extracted</th><th>Saved</th></tr>'+Object.keys(labels).map(k=>'<tr><td>'+labels[k]+'</td><td>'+esc(show(initial,k)||'Missing')+'</td><td>'+esc(show(d,k)||'Missing')+'</td></tr>').join('')+'</table></details>':''
+ const hint=edit?'<p><b>'+esc(initial?.reader||'Document')+'</b> · Check all five fields against the original before submitting. Enter positive amounts for credit notes.</p>'+(missing.length?'<p class="red">Missing values · '+missing.map(k=>labels[k]).join(', ')+'. Enter 0 for VAT only if no VAT applies.</p>':''):'' 
  const tips={1:'Compare the original with the vendor, number, date and amounts below.',2:'Review the spending and the first approval in Activity.',3:'Check the VAT and signed total. This is the final decision.'}
  const guidance=edit&&d.stage===-1?'Returned for correction · '+esc(d.history.at(-1).comment):mine(d)&&!edit?'Step '+d.stage+' of 3 · '+tips[d.stage]:edit?'Verify the extracted fields before submitting.':'Read only · '+status(d)
  const banner='<div class="panel"><b>'+guidance+'</b>'+(edit?'':'<p>Net before VAT '+money(d.amount-d.vat)+' · VAT '+money(d.vat)+' · Gross '+money(d.amount)+'</p>')+'</div>'
- out.innerHTML=banner+`<a href="/file/${d.id}">Download original ↓</a><h1>${edit?'Review extracted fields':esc(d.number)}</h1>${d.flag?'<p class="red">Possible duplicate · Same vendor and amount</p>':''}<form class="panel"><fieldset style="border:none;padding:0" ${edit?'':'disabled'}><div class="grid"><label>Type${select('kind',['Invoice','Credit note'],d.kind)}</label>${input('vendor','Vendor',d.vendor)}${input('number','Document number',d.number)}${input('date','Document date',d.date,'date')}${input('amount','Gross incl. VAT (absolute)',Math.abs(d.amount)/100,'number')}${input('vat','VAT (absolute)',Math.abs(d.vat)/100,'number')}</div></fieldset>${edit?'<button class="primary">Submit</button>':mine(d)?input('comment','Comment · required for rejection','','text',false)+'<button class="primary">Approve</button> <button class="red">Reject</button>':''}</form><h2>Activity · ${status(d)}</h2><div class="panel">${d.history.map(e=>`<b>${e.user} · ${e.action}</b> ${e.stage>0?'Step '+e.stage:''} <small>${new Date(e.time).toLocaleString()}</small><div>${esc(e.comment)}</div><hr>`).join('')}</div>`
+ out.innerHTML=banner+`<a href="/file/${d.id}">Download original ↓</a><h1>${edit?'Review extracted fields':esc(d.number)}</h1>${hint}${d.flag?'<p class="red">Possible duplicate · Same vendor and amount</p>':''}<form class="panel"><fieldset style="border:none;padding:0" ${edit?'':'disabled'}><div class="grid"><label>Type${select('kind',['Invoice','Credit note'],d.kind)}</label>${field('vendor')}${field('number')}${field('date','date')}${field('amount','number')}${field('vat','number')}</div></fieldset>${edit?'<button class="primary">Submit</button>':mine(d)?input('comment','Comment · required for rejection','','text',false)+'<button class="primary">Approve</button> <button class="red">Reject</button>':''}</form>${comparison}<h2>Activity · ${status(d)}</h2><div class="panel">${d.history.map(e=>`<b>${e.user} · ${e.action}</b> ${e.stage>0?'Step '+e.stage:''} <small>${new Date(e.time).toLocaleString()}</small><div>${esc(e.comment)}</div><hr>`).join('')}</div>`
 }
 const script=url=>new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=url;s.onload=resolve;s.onerror=()=>reject(Error('Unable to load document library. Check connection.'));document.head.append(s)})
 async function read(file){

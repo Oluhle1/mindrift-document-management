@@ -57,8 +57,8 @@ console.log('Isolation Forest, normalized numbers and vendor warnings passed')
 
 const cloud=Function(source.split('const html=')[0]+readFileSync('worker/index.js','utf8').split('export default')[0]+readFileSync('worker/index.js','utf8').split('export default {fetch:handle}')[1].split('async function handle')[0]+';return cloudRead')()
 const ai={toMarkdown:async()=>({data:'Tax Invoice 47 Total 12.50',format:'text'}),run:async()=>({choices:[{message:{content:JSON.stringify({kind:'Invoice',heading:'Tax Invoice',number:'INV-47',vendor:'Acme',date:'2026-12-01',amount:12.50,vat:1.63})}}]})}
-assert.match(await cloud(ai,new ArrayBuffer(8),'application/pdf'),/Total: 12.50/)
-assert.match(await cloud(ai,new ArrayBuffer(8),'image/png'),/VAT: 1.63/)
+assert.equal((await cloud(ai,new ArrayBuffer(8),'application/pdf')).amount,1250)
+assert.equal((await cloud(ai,new ArrayBuffer(8),'image/png')).vat,163)
 await assert.rejects(()=>cloud({...ai,toMarkdown:async()=>({data:'Pro forma invoice and quotation 100'})},new ArrayBuffer(8),'application/pdf'))
 console.log('Cloud reader response handling passed with simulated AI responses')
 
@@ -126,7 +126,7 @@ for(const run of [ai.run,unavailable]){
   await assert.rejects(()=>cloud({run,toMarkdown:async()=>({data})},new ArrayBuffer(8),'application/pdf'),/Only issued/)
  }
 }
-assert.equal(await cloud({run:unavailable,toMarkdown:async()=>({data:invoiceText})},new ArrayBuffer(8),'application/pdf'),invoiceText)
+assert.equal((await cloud({run:unavailable,toMarkdown:async()=>({data:invoiceText})},new ArrayBuffer(8),'application/pdf')).amount,11500)
 await assert.rejects(()=>cloud({run:unavailable},new ArrayBuffer(8),'image/png'),/Image extraction failed/)
 for(const heading of ['Receipt','Credit note','']){
  const run=async()=>({response:JSON.stringify({kind:'Invoice',number:'INV-44',amount:5,heading})})
@@ -142,3 +142,18 @@ for(const size of [5242880,5242881]){
  else assert.throws(()=>validate(file,bytes.buffer),/Maximum/)
 }
 console.log('Cloud reader rejection, model outage and exact 5 MiB size checks passed')
+
+const extractFields=Function('check',source.split('const html=')[0]+';return extract')((ok,message)=>assert.ok(ok,message))
+const regional=extractFields('Durban Trading (Pty) Ltd\nTax Invoice No. INV-980\nDue date: 31/12/2026\nInvoice Date: 5 December 2026\nVAT 15% R 1,500.00\nTotal incl. VAT: R 11,500.00\nBalance due: R 0.00')
+assert.deepEqual(regional,{vendor:'Durban Trading (Pty) Ltd',number:'INV-980',date:'2026-12-05',amount:1150000,vat:150000,kind:'Invoice'})
+const creditFields=extractFields('Credit Note\nVendor: Acme\nOriginal invoice number: INV-402\nCredit note number: CN-103\nDate: 7/9/2026\nTotal: R 1 150,00')
+assert.deepEqual(creditFields,{vendor:'Acme',number:'CN-103',date:'2026-09-07',amount:115000,vat:null,kind:'Credit note'})
+for(const [label,expected] of [['VAT 15%',null],['VAT: 0.00',0],['VAT Reg No: 4111111111',null],['VAT amount R 15,00',1500]]){
+ const parsed=extractFields('Invoice # 403\nFrom: KZN Trading\nDate: 14/12/2026\n'+label+'\nTotal R115.00')
+ assert.equal(parsed.vat,expected,label)
+}
+const cloudDraft=await cloud({toMarkdown:ai.toMarkdown,run:async()=>({response:JSON.stringify({kind:'Invoice',vendor:'Example Ltd',number:'INV-47',amount:'12,50',vat:null,date:'2026-02-31'})})},new ArrayBuffer(8),'application/pdf')
+assert.equal(cloudDraft.date,'')
+assert.equal(cloudDraft.vat,null)
+assert.equal(cloudDraft.amount,1250)
+console.log('Regional dates, decimal formats, credit references, gross totals, missing VAT and explicit zero VAT passed')
