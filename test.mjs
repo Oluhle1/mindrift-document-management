@@ -172,3 +172,24 @@ assert.equal(cloudDraft.date,'')
 assert.equal(cloudDraft.vat,null)
 assert.equal(cloudDraft.amount,1250)
 console.log('Regional dates, decimal formats, credit references, gross totals, missing VAT and explicit zero VAT passed')
+
+const convertedPdf=await cloud({run:unavailable,toMarkdown:async(file,opts)=>{
+ assert.equal(opts.conversionOptions.output.format,'text')
+ return [{data:'| **TAX INVOICE** |\n| Invoice No: INV-403 |\n| Total | R 115.00 |'}]
+}},new ArrayBuffer(8),'application/pdf')
+assert.equal(convertedPdf.amount,11500)
+await assert.rejects(()=>cloud({toMarkdown:unavailable},new ArrayBuffer(8),'application/pdf'),/conversion unavailable/)
+const imageCredit=await cloud({run:async()=>({response:{kind:'Credit Note',heading:'Credit Note',number:'CN-001',amount:115,vat:15}})},new ArrayBuffer(8),'image/png')
+assert.equal(imageCredit.kind,'Credit note')
+assert.equal(imageCredit.amount,11500)
+
+for(const title of ['TAX INVOICE','CREDIT NOTE']){
+ const data='Example Ltd '+title+'\nNumber: 403\nTotal\nR\n115.00'
+ const draft=await cloud({run:unavailable,toMarkdown:async()=>({data})},new ArrayBuffer(8),'application/pdf')
+ assert.equal(draft.amount,11500)
+ assert.equal(draft.kind,title==='TAX INVOICE'?'Invoice':'Credit note')
+}
+for(const title of ['ACCOUNT STATEMENT','PAYMENT RECEIPT','QUOTATION','PURCHASE ORDER','PRO FORMA INVOICE']){
+ const data='Example Ltd '+title+'\nTax Invoice 403\nTotal R 115.00'
+ await assert.rejects(()=>cloud({run:unavailable,toMarkdown:async()=>({data})},new ArrayBuffer(8),'application/pdf'),/Only issued/)
+}
