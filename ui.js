@@ -12,7 +12,7 @@ function extract(raw){
  }
  return {kind:credit?'Credit note':'Invoice',vendor:raw.match(/(?:supplier|vendor|from)\s*:\s*([^\n]+)/i)?.[1]||lines.find(l=>!/(invoice|credit note|\d)/i.test(l))||'',number,date:date?(date[1].length===4?date.slice(1):date.slice(1).reverse()).join('-'):'',amount:Math.round(100*money(/\b(?:grand total|total|amount due|balance due)\b/i)),vat:Math.round(100*money(/^(?!.*(?:incl|excl|total due)).*\b(?:vat|tax)\b(?!\s*(?:no|invoice|number|reg))/i))}
 }
-const html='<!doctype html><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>Folio · Payables</title><style>'+String.raw`
+const html='<!doctype html><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>MindRift · Payables</title><style>'+String.raw`
 *{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#183830;font:15px/1.55 system-ui}header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#113a32;color:white;padding:18px 6%}b.logo{font: bold 29px Georgia;letter-spacing:-1px;margin-right:24px}b.logo:before{content:"◩";color:#dbfb76;margin-right:10px}main{width:min(1120px,92%);margin:42px auto}h1{font:normal clamp(32px,5vw,48px) Georgia;letter-spacing:-1.5px;margin:12px 0 26px}h2{font:24px Georgia}button,input,select{font:inherit;border:1px solid #d7dfd7;border-radius:9px;padding:10px 14px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{box-shadow:0 0 0 2px #91ae83}nav button,header button{background:none;border:0;color:#e0eae5}button.active,.primary{background:#d8f77b;color:#153a31;border-color:transparent}.end{margin-left:auto}.panel,article{background:white;padding:24px;border-radius:16px;border:1px solid #e0e5dd;margin-bottom:18px;overflow:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:15px}article strong{display:block;font:30px Georgia;margin-top:10px}small,label{color:#526960;font-size:13px}input,select{display:block;width:100%;margin:6px 0 14px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}td,th{padding:15px 12px;border-bottom:1px solid #edf0eb}th{font-size:13px;color:#60746b}span{padding:5px 10px;border-radius:18px;font-size:13px;background:#fff1cf;color:#79540a}.s4{background:#dcf6e6;color:#146243}.red,.s-1{color:#b03328}a{color:#176348}.login{max-width:440px;margin:8vh auto;padding:36px}.hero{background:#17493e;color:white}.hero small{color:#dcf77b}#err{color:#ae3224;font-weight:bold}#err:not(:empty){padding:16px;background:#ffede8;margin-bottom:14px}progress{accent-color:#42735e}hr{border:0;border-bottom:1px solid #eee}
 `+'</style><header></header><main><div id="err"></div><section></section></main><script>('+client.toString()+')()</script>'
 function client(){
@@ -20,35 +20,17 @@ function client(){
 const $=s=>document.querySelector(s),out=$('section'),head=$('header'),error=$('#err')
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const money=x=>(x/100).toLocaleString('en-ZA',{style:'currency',currency:'ZAR'})
-const pages=location.origin==='https://oluhle1.github.io'
-const host=pages?'https://folio-payables-oj.oluhlemusic.chatgpt.site':''
-const home='https://oluhle1.github.io/mindrift-document-management/'
-const challenge=new URLSearchParams(location.search).get('github')
-let session=''
-async function hashSecret(secret){
- const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(secret))
- return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('')
-}
-async function start(){
- if(pages&&location.hash){
-  const code=location.hash.slice(1)
-  history.replaceState(null,'',location.pathname)
-  const secret=sessionStorage.getItem('folio-once')
-  sessionStorage.removeItem('folio-once')
-  if(secret&&/^[a-f0-9-]{36}$/.test(code))session=code+await hashSecret(secret)
- }
- await load()
-}
+const pages=typeof localApi==='function'
 let docs,user,page='Documents',selected,filters={}
 const status=d=>d.stage===4?'Approved':d.stage===-1?'Rejected':d.stage===0?'Draft':'Pending'
 const next=d=>['Uploader','Reviewer','Manager','Finance / Admin','Complete'][d.stage]||'Uploader'
 const mine=d=>d.stage>0&&d.stage<4&&next(d).includes(user)||d.stage===-1&&d.owner===user
 async function api(path,data){
- if(pages&&!session&&path==='state')return {}
- const r=await fetch(host+'/'+path,{credentials:pages?'omit':'same-origin',headers:{...(session?{'X-Session':session}:{}),...(data?{'X-Folio':'1'}:{})},...(data?{method:'POST',body:data instanceof FormData?data:JSON.stringify(data)}:{})})
+ if(pages)return localApi(path,data)
+ const r=await fetch('/'+path,data?{method:'POST',headers:{'X-DMS':'1'},body:data instanceof FormData?data:JSON.stringify(data)}:{})
  const j=await r.json()
  if(!r.ok)throw Error(j.error)
- if(path==='logout')session=''
+
  return j
 }
 function fail(e){error.textContent=e.message;scrollTo(0,0)}
@@ -57,25 +39,20 @@ function input(key,label,v='',type='text',required=true){return `<label>${label}
 async function load(p='Documents',id){
  error.textContent=''
  ;({user,docs}=await api('state'))
- if(challenge&&!pages)user=null
+
  page=p;selected=docs?.find(d=>d.id===id)
- head.innerHTML='<b class="logo">Folio</b>'
+ head.innerHTML='<b class="logo">MindRift</b>'
  if(pages&&!user){
- out.innerHTML='<div class="panel login"><small>MINDRIFT / PAYABLES</small><h1>Folio</h1><p>Review invoices, approve credit notes and track spending.</p><button class="primary" id="connect">Sign in to workspace →</button><p><small>Use your demo account on the secure sign-in page. You’ll return here after signing in. Refreshing ends this view.</small></p><a href="'+host+'">Open standalone app</a></div>'
- $('#connect').onclick=async()=>{
- const secret=crypto.randomUUID()
- sessionStorage.setItem('folio-once',secret)
- location.assign(host+'/?github='+await hashSecret(secret))
- }
+ out.innerHTML='<form class="panel login"><small>DOCUMENT MANAGEMENT</small><h1>Choose a role</h1><p>Use sample documents only. This demo saves records in this browser and lets you switch roles to test each approval.</p>'+select('role',demoRoles)+'<button class="primary">Open workspace →</button></form>'
  return
  }
- if(!user){out.innerHTML=`<form class="panel login"><small>${challenge?'RETURN TO OLUHLE1.GITHUB.IO':'PAYABLES WORKSPACE'}</small><h1>Sign in</h1>Account${select('role',['Admin','Reviewer','Manager','Finance','Viewer'])}${input('password','Password','','password')}<button class="primary">Sign in →</button></form>`;return}
- head.innerHTML+=`<nav>${['Documents','Inbox','Reports',...(user==='Viewer'?[]:['Upload'])].map(x=>`<button class="${x===p?'active':''}" data-page="${x}">${x==='Upload'?'+ ':''}${x}${x==='Inbox'?' · '+docs.filter(mine).length:''}</button>`).join('')}</nav><div class="end">${user}</div><button data-page="Exit">Sign out</button>`
+ if(!user){out.innerHTML=`<form class="panel login"><small>PAYABLES WORKSPACE</small><h1>Sign in</h1>Account${select('role',['Admin','Reviewer','Manager','Finance','Viewer'])}${input('password','Password','','password')}<button class="primary">Sign in →</button></form>`;return}
+ head.innerHTML+=`<nav>${['Documents','Inbox','Reports',...(user==='Viewer'?[]:['Upload'])].map(x=>`<button class="${x===p?'active':''}" data-page="${x}">${x==='Upload'?'+ ':''}${x}${x==='Inbox'?' · '+docs.filter(mine).length:''}</button>`).join('')}</nav><div class="end">${user}</div><button data-page="Exit">${pages?'Switch role':'Sign out'}</button>`
  if(selected)return detail(selected)
- if(p==='Upload'){out.innerHTML=`<h1>Upload a document</h1><form class="panel"><h2>Invoice or credit note</h2>PDF, PNG or JPEG · Up to 5 MB · English · ZAR only<input required type=file name=file accept=".pdf,.png,.jpg,.jpeg"><button class="primary">Read document →</button><p id="progress"></p></form>`;return}
+ if(p==='Upload'){out.innerHTML=`<h1>Upload a document</h1><form class="panel"><h2>Invoice or credit note</h2>PDF, PNG or JPEG · Up to 5 MB · English · ZAR only<input required type=file name=file accept=".pdf,.png,.jpg,.jpeg"><button class="primary">Read document →</button> ${pages?'<button type="button" data-sample="Invoice">Try sample invoice</button> <button type="button" data-sample="Credit note">Try sample credit note</button>':''}<p id="progress"></p></form>`;return}
  if(p==='Reports')return report()
  const rows=p==='Inbox'?docs.filter(mine):docs
- out.innerHTML=`<small>PAYABLES / ${p.toUpperCase()}</small><h1>${p==='Inbox'?'Waiting for you':'Document register'}</h1>`+cards(rows.filter(d=>d.stage===4),'Approved spend',rows)+table(rows)
+ out.innerHTML=`<small>${pages?"LOCAL DEMO":"PAYABLES"} / ${p.toUpperCase()}</small><h1>${p==='Inbox'?'Waiting for you':'Document register'}</h1>`+cards(rows.filter(d=>d.stage===4),'Approved spend',rows)+table(rows)
 }
 const total=(rows,k='amount')=>rows.reduce((a,d)=>a+d[k],0)
 function cards(rows,title,all=rows){return `<div class="grid"><article class="hero"><small>${title}</small><strong>${money(total(rows))}</strong></article><article><small>Net VAT</small><strong>${money(total(rows,'vat'))}</strong></article><article><small>Pending approval</small><strong>${all.filter(d=>status(d)==='Pending').length}</strong></article></div>`}
@@ -163,23 +140,21 @@ async function download(type){
  if(!window.XLSX)await script(cdn+'xlsx@0.18.5/dist/xlsx.full.min.js')
  const book=XLSX.utils.book_new()
  XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(exportRows),'Payables')
- XLSX.writeFile(book,'Folio.xlsx')
+ XLSX.writeFile(book,'MindRift.xlsx')
  }else{
  if(!window.jspdf)await script(cdn+'jspdf@3.0.3/dist/jspdf.umd.min.js')
  if(!window.jspdfAutoTable&&!window.jspdf.jsPDF.API.autoTable)await script(cdn+'jspdf-autotable@5.0.2/dist/jspdf.plugin.autotable.min.js')
  const pdf=new jspdf.jsPDF()
- pdf.text('Folio / Payables (ZAR)',14,16)
+ pdf.text('MindRift / Payables (ZAR)',14,16)
  pdf.autoTable({startY:22,body:exportRows.map(r=>[...r,...Array(6-r.length).fill('')])})
- pdf.save('Folio.pdf')
+ pdf.save('MindRift.pdf')
  }
 }
 document.onclick=async e=>{
  if(pages&&e.target.matches('a[href^="/file/"]')){
  e.preventDefault()
  try{
- const r=await fetch(host+e.target.pathname,{credentials:'omit',headers:{'X-Session':session}})
- if(!r.ok)throw Error('Sign in again to download')
- const blob=await r.blob(),a=document.createElement('a')
+ const blob=await api('file',e.target.pathname.split('/').pop()),a=document.createElement('a')
  a.href=URL.createObjectURL(blob);a.download='original.'+blob.type.split('/')[1];a.click()
  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
  }catch(err){fail(err)}
@@ -187,6 +162,19 @@ document.onclick=async e=>{
  }
  const {page:p,id,export:x}=e.target.dataset
  try{
+ if(pages&&e.target.dataset.sample){
+ const kind=e.target.dataset.sample,credit=kind==='Credit note'
+ const canvas=document.createElement('canvas')
+ canvas.width=900;canvas.height=650
+ const ctx=canvas.getContext('2d')
+ ctx.fillStyle='#fff';ctx.fillRect(0,0,900,650);ctx.fillStyle='#143a33';ctx.font='28px sans-serif'
+ const lines=['Supplier: Durban Office Supplies',kind+' number: '+(credit?'CN':'INV')+'-'+Date.now(),new Date().toISOString().slice(0,10),'VAT: '+(credit?'15.00':'150.00'),'Total: '+(credit?'115.00':'1150.00')]
+ lines.forEach((l,i)=>ctx.fillText(l,50,90+i*85))
+ const fd=new FormData()
+ fd.set('file',await new Promise(resolve=>canvas.toBlob(resolve)),'sample.png')
+ fd.set('text',lines.join('\n'))
+ return await load('Documents',(await api('upload',fd)).id)
+ }
  if(x)await download(x)
  if(id)await load('Documents',id)
  if(p){if(p==='Exit'){await api('logout',{});filters={}}await load(p)}
@@ -198,8 +186,7 @@ document.onsubmit=async e=>{
  b.disabled=true;error.textContent=''
  try{
  if(!user){
- const result=await api('login',{...v,challenge})
- if(result.code){location.replace(home+'#'+result.code);return}
+ await api('login',v)
  }
  else if(selected)await api('decision',{id:selected.id,rev:selected.rev,action:b.textContent,fields:v,comment:v.comment||''})
  else if(page==='Reports'){filters=v;return report()}
@@ -212,7 +199,7 @@ document.onsubmit=async e=>{
  await load()
  }catch(e){fail(e);if($('#progress'))$('#progress').textContent=''}finally{b.disabled=false}
 }
-start().catch(fail)
+load().catch(fail)
 setInterval(async()=>{if(user&&$('nav')){try{const s=await api('state');if(!s.user)return load();$('nav').children[1].textContent='Inbox · '+s.docs.filter(mine).length}catch{}}},30000)
 }
 

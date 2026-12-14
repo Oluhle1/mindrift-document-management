@@ -18,3 +18,7 @@ jobs:
           git diff --exit-code docs/index.html
           bash scripts/build.sh
           node test.mjs logins.txt
+      - name: Test standalone workspace in Chrome
+        run: |
+          python -m pip install playwright
+          python scripts/browser_test.py

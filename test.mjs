@@ -7,7 +7,7 @@ db.exec(readFileSync('drizzle/0000.sql','utf8'))
 const DB={prepare:q=>({bind:(...p)=>({first:()=>db.prepare(q).get(...p),run:()=>({meta:db.prepare(q).run(...p)}),all:()=>({results:db.prepare(q).all(...p)})}),all:()=>({results:db.prepare(q).all()})})}
 let cookie=''
 async function call(path,data,deny=false){
- const r=await app.fetch(new Request('https://test/'+path,{headers:{cookie,'X-Folio':'1'},method:data?'POST':'GET',body:data instanceof FormData?data:JSON.stringify(data)}),{DB,FILES:{put(){}}})
+ const r=await app.fetch(new Request('https://test/'+path,{headers:{cookie,'X-DMS':'1'},method:data?'POST':'GET',body:data instanceof FormData?data:JSON.stringify(data)}),{DB,FILES:{put(){}}})
  const j=await r.json()
  assert.equal(r.ok,!deny,j.error||path)
  if(path==='login')cookie=r.headers.get('set-cookie').split(';')[0]
@@ -55,14 +55,3 @@ await call('decision',{id:duplicate.id,rev:0,action:'Submit',fields:{...fields,n
 assert.equal((await call('state')).docs.find(x=>x.id===duplicate.id).flag,true)
 console.log('Isolation Forest, normalized numbers and vendor warnings passed')
 
-const origin='https://oluhle1.github.io'
-const challenge='a'.repeat(64)
-const loginResponse=await app.fetch(new Request('https://test/login',{method:'POST',headers:{'X-Folio':'1'},body:JSON.stringify({role:'Viewer',password:logins.Viewer,challenge})}),{DB})
-const {code}=await loginResponse.json()
-assert.ok(code)
-for(const [suffix,role] of [['',undefined],[challenge,'Viewer']]){
- const response=await app.fetch(new Request('https://test/state',{headers:{origin,'X-Session':code+suffix}}),{DB})
- assert.equal(response.headers.get('Access-Control-Allow-Origin'),origin)
- assert.equal((await response.json()).user,role)
-}
-console.log('GitHub Pages origin and challenge pairing passed')

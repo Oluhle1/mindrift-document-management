@@ -1,10 +1,16 @@
-# MindRift document management | Folio
+# MindRift document management
 
-[Live assessment](https://folio-payables-oj.oluhlemusic.chatgpt.site) · [GitHub Actions](https://github.com/Oluhle1/mindrift-document-management/actions)
+[Open the browser demo](https://oluhle1.github.io/mindrift-document-management/)
 
-GitHub Actions builds and tests every push using disposable accounts. The public Worker runs a separately published build from the repository. Changes require redeployment. The model scores positive invoices within the filtered selection, highlighting scores over 0.62 above the median with at least four samples. This is a review signal, not a fraud determination.
+## GitHub Pages
 
-Assessment demo for synthetic English ZAR documents. Use Node 24, npm and Bash. From the repository root run
+Publish main /docs. Select Admin, open Upload and try a sample invoice or credit note. Check fields and submit. Switch roles to Reviewer, Manager, then Finance and open Inbox each time. All roles use the same browser profile. Records and originals stay in IndexedDB until site data is cleared. Role switching simulates permissions and offers no authentication. Use synthetic files only. Sample buttons supply known text to the parser. Actual uploads use PDF.js and Tesseract. OCR and export libraries need internet access. Run node scripts/pages.mjs after editing local.js or ui.js and commit docs/index.html.
+
+## Separate server edition
+
+For password login, shared storage and server permissions deploy the Worker separately. It is independent of the Pages demo.
+
+Use synthetic English ZAR documents. Use Node 24, npm and Bash. From the repository root run
 
 ```sh
 umask 077
@@ -30,6 +36,3 @@ Upload as Admin. Check the fields and enter positive gross and VAT even for cred
 - Demo limits include one shared account per role, first five PDF pages, browser CDN dependencies, simple date and currency parsing, and classification based on client-supplied text. File headers alone cannot ensure a valid document. Do not use confidential files. Reports load all accessible records. Rejected records remain in reports unless filtered out.
 - Next week, re-parse and scan uploads server-side, add named accounts, benchmark extraction on varied layouts, add grounded AI summaries, and test concurrent approvals and browser exports.
 
-## GitHub Pages
-
-Publish main /docs in Settings → Pages. Run node scripts/pages.mjs after changing ui.js and commit docs/index.html. Only the static client is published. Authentication and file storage stay on the API server. Sign-in returns to the fixed Pages URL with a random code paired with a per-tab challenge. Sessions last up to one hour. Reloading requires signing in again. Use synthetic documents only. All projects on the same github.io origin must be trusted.

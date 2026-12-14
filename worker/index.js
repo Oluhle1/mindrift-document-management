@@ -5,23 +5,13 @@ const encode=s=>new TextEncoder().encode(s)
 const digest=async b=>hex(await crypto.subtle.digest('SHA-256',b))
 const check=(ok,msg='Access denied')=>{if(!ok)throw new Error(msg)}
 const json=(data,cookie)=>Response.json(data,{headers:{'Cache-Control':'no-store',...(cookie?{'Set-Cookie':'sid='+cookie+'; Path=/; HttpOnly; Secure; SameSite=Strict'}:{})}})
-const pagesOrigin='https://oluhle1.github.io'
-export default {async fetch(req,env){
- const origin=req.headers.get('Origin')
- if(origin!==pagesOrigin)return handle(req,env)
- const res=req.method==='OPTIONS'?new Response(null,{status:204}):await handle(req,env)
- res.headers.set('Access-Control-Allow-Origin',pagesOrigin)
- res.headers.set('Access-Control-Allow-Headers','X-Folio, X-Session, Content-Type')
- res.headers.set('Access-Control-Allow-Methods','GET, POST, OPTIONS')
- res.headers.set('Vary','Origin')
- return res
-}}
+export default {fetch:handle}
 async function handle(req,{DB,FILES}){
  try{
  const path=new URL(req.url).pathname, now=Date.now()
  const sql=(q,...p)=>DB.prepare(q).bind(...p)
  if(path==='/')return new Response(html,{headers:{'Content-Type':'text/html;charset=utf-8','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'}})
- const sid=req.headers.get('X-Session')||req.headers.get('cookie')?.match(/(?:^|; )sid=([\w-]+)/)?.[1]||''
+ const sid=req.headers.get('cookie')?.match(/(?:^|; )sid=([\w-]+)/)?.[1]||''
  const token=await digest(encode(sid))
  const user=(await sql('SELECT role FROM sessions WHERE token=? AND expires>?',token,now).first())?.role
  if(path==='/state'){
@@ -35,20 +25,19 @@ async function handle(req,{DB,FILES}){
  const f=await FILES.get(id)
  return new Response(f.body,{headers:{'Content-Type':f.httpMetadata.contentType,'Content-Disposition':'attachment; filename="original.'+f.httpMetadata.contentType.split('/')[1]+'"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
  }
- check(req.method==='POST'&&req.headers.get('X-Folio')==='1')
+ check(req.method==='POST'&&req.headers.get('X-DMS')==='1')
  check(Number(req.headers.get('content-length')||0)<5500000,'File too large')
  if(path==='/login'){
- const {role,password,challenge}=await req.json()
+ const {role,password}=await req.json()
  const ip=req.headers.get('cf-connecting-ip')||'local'
  await sql('DELETE FROM attempts WHERE untiltime<?',now).run()
  const a=await sql('INSERT INTO attempts VALUES(?,1,?) ON CONFLICT(ip) DO UPDATE SET count=count+1 RETURNING count',ip,now+60000).first()
  check(a.count<=25,'Try again in one minute')
  const key=await crypto.subtle.importKey('raw',encode(password),'PBKDF2',false,['deriveBits'])
  check(hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:encode(role),iterations:100000},key,256))===hashes[role],'Invalid login')
- if(challenge)check(/^[0-9a-f]{64}$/.test(challenge))
  const s=crypto.randomUUID()
- await sql('INSERT INTO sessions VALUES(?,?,?)',await digest(encode(challenge?s+challenge:s)),role,now+(challenge?3600000:28800000)).run()
- return challenge?json({code:s}):json({},s)
+ await sql('INSERT INTO sessions VALUES(?,?,?)',await digest(encode(s)),role,now+28800000).run()
+ return json({},s)
  }
  check(user)
  if(path==='/logout'){await sql('DELETE FROM sessions WHERE token=?',token).run();return json({},'')}
