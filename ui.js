@@ -10,9 +10,50 @@ function canReadDocument(role,doc){
  const history=typeof doc.history==='string'?JSON.parse(doc.history):doc.history
  return history.some(e=>e.user===role&&['Approve','Reject'].includes(e.action))
 }
+// Shared by the server and demo. Only the server's own reader supplies production text.
+function uploadType(file,bytes){
+ check(file instanceof Blob&&file.size>0,'Choose a non-empty document.')
+ check(file.size<=5*1024*1024,'Maximum file size is 5 MiB (5,242,880 bytes).')
+ const type=({pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg'})[file.name?.split('.').pop()?.toLowerCase()]
+ check(type&&type===file.type&&/\.(pdf|png|jpe?g)$/i.test(file.name),'Choose a PDF, PNG or JPEG with a matching file extension.')
+ const data=new Uint8Array(bytes)
+ const starts=prefix=>prefix.every((n,i)=>data[i]===n)
+ const ends=suffix=>suffix.every((n,i)=>data[data.length-suffix.length+i]===n)
+ let valid=false
+ if(type==='application/pdf'){
+  const decoder=new TextDecoder()
+  valid=/^%PDF-\d\.\d/.test(decoder.decode(data.subarray(0,9)))&&/%%EOF[\s\0]*$/.test(decoder.decode(data.slice(-1024)))
+ }else if(type==='image/png'){
+  valid=data.length>=45&&starts([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82])&&ends([73,69,78,68,174,66,96,130])
+ }else valid=data.length>16&&starts([255,216,255])&&ends([255,217])
+ check(valid,'The file appears damaged or its contents do not match its type.')
+ return type
+}
+function issuedKind(raw){
+ const error='Only issued invoices and credit notes are accepted. Check the document heading and total.'
+ check(typeof raw==='string'&&raw.length<=500000,error)
+ const text=raw.normalize('NFKC').replace(/\r/g,'\n').replace(/[‐‑–—]/g,'-')
+ const lines=text.split('\n').map(l=>l.trim().replace(/^[#*|_\s]+/,'').replace(/[ \t]+/g,' ')).filter(Boolean)
+ const header=lines.slice(0,24).join('\n').slice(0,2500)
+ // An order number on an invoice is a reference, not an order heading.
+ const other=/^(?:(?:bank|account|customer|monthly|vendor|supplier|credit card) statement|statement(?: of account[s]?)?|(?:payment|cash|sales|tax|official)?\s*receipt|proof of payment|remittance advice|delivery note|packing slip|(?:sales|purchase) order(?!\s*(?:no\b|number\b|ref\b|#|:))|quotation|quote|estimate|order confirmation|debit note|payslip)\b/im
+ check(!other.test(header)&&!/\b(?:pro[ -]?forma|draft invoice|invoice template|not (?:a |an )?(?:tax )?invoice|cancelled invoice)\b/i.test(header),error)
+ const heading=/^(?:(?:original|copy|duplicate|commercial|vat|tax|retail|sales|simplified|standard)\s+)*(invoice|credit[ -]?note)\b(?!\s+(?:reference|ref\b|date|summary|statement|list|history|payment|receipt|reminder|details|query|request|copy request|balance))/i
+ const firstHeading=header.split('\n').findIndex(line=>heading.test(line))
+ check(firstHeading>=0,error)
+ const before=lines.slice(0,firstHeading).join('\n')
+ check(!/^(?:sales|purchase) order\b/im.test(before),error)
+ const title=lines[firstHeading].match(heading)[1]
+
+ const kind=/^credit/i.test(title)?'Credit note':'Invoice'
+ // A credit note may list the original invoice number as a secondary field.
+ check(/\b(?:total|amount due|amount payable|balance due|credit amount|amount credited)\b[^\n]{0,55}(?:\n\s*)?(?:R|ZAR)?\s*[-(]?\s*\d/i.test(text),error)
+ check(/\b\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}\b|\b(?:invoice|credit[ -]?note|document|inv|cn)\s*(?:number|no\.?|nr|#|ref|:)?\s*[:#-]?\s*[A-Z0-9/_-]*\d|\b(?:number|no\.?)\s*[:#]?\s*[A-Z0-9/_-]*\d/i.test(text),error)
+ return kind
+}
 function extract(raw){
  const lines=raw.split(/\n/).map(s=>s.trim()).filter(Boolean)
- const credit=/credit\s*note/i.test(raw)
+ const credit=issuedKind(raw)==='Credit note'
  const date=raw.match(/\b(\d{4})[-/.](\d\d)[-/.](\d\d)\b/)||raw.match(/\b(\d\d)[-/.](\d\d)[-/.](\d{4})\b/)
  const number=raw.match(/(?:invoice|credit\s*note)\s*(?:number|no\.?|#|nr)\s*[:#-]?\s*([a-z0-9][a-z0-9 ./_-]{0,50})$/im)?.[1]?.trim()||raw.match(/(?:invoice|credit\s*note|document|inv)\s*(?:number|no\.?|#|ref|nr)\s*[:#-]?\s*([a-z0-9/-]*\d[a-z0-9/-]*)/i)?.[1]||raw.match(/\b(?:INV|CN)[- /]?\d+\b/i)?.[0]||''
  function money(re){
@@ -73,7 +114,7 @@ async function load(p,id){
  if(!user){out.innerHTML=`<form class="panel login"><small>PAYABLES WORKSPACE</small><h1>Sign in</h1>Account${select('role',['Admin','Reviewer','Manager','Finance','Viewer'])}${input('password','Password','','password')}<button class="primary">Sign in →</button></form>`;return}
  head.innerHTML+=`<nav>${tabs.map(x=>`<button class="${x===p?'active':''}" data-page="${x}">${x==='Upload'?'+ ':''}${x}${x==='Inbox'?' · '+docs.filter(mine).length:''}</button>`).join('')}</nav><div class="end">${user}</div><button data-page="Exit">${pages?'Switch role':'Sign out'}</button>`
  if(selected)return detail(selected)
- if(p==='Upload'){out.innerHTML=`<h1>Upload a document</h1><form class="panel"><h2>Invoice or credit note</h2>PDF, PNG or JPEG · Up to 5 MB · English · ZAR only. For scans, upload a PNG or JPEG.<input required type=file name=file accept=".pdf,.png,.jpg,.jpeg"><button class="primary">Read document →</button> ${pages?'<button type="button" data-sample="Invoice">Try sample invoice</button> <button type="button" data-sample="Credit note">Try sample credit note</button>':''}<p id="progress"></p></form>`;return}
+ if(p==='Upload'){out.innerHTML=`<h1>Upload a document</h1><form class="panel"><h2>Invoice or credit note</h2><p>Upload one issued invoice or credit note. Keep the heading, reference and total visible.</p><small>PDF, PNG or JPEG · Maximum 5 MiB · English · ZAR. For scans, use PNG or JPEG. Statements, receipts, quotations and purchase orders are excluded.</small><input required type=file name=file accept=".pdf,.png,.jpg,.jpeg"><button class="primary">Read document →</button> ${pages?'<button type="button" data-sample="Invoice">Try sample invoice</button> <button type="button" data-sample="Credit note">Try sample credit note</button>':''}<p id="progress"></p></form>`;return}
  if(p==='Reports')return report()
  const rows=p==='Inbox'?docs.filter(mine):p==='History'?docs.filter(d=>d.history.some(e=>e.user===user&&['Approve','Reject'].includes(e.action))||d.owner===user):p==='Approved'?docs.filter(d=>d.stage===4):docs
  const title=p==='History'?'My decisions':p==='Approved'?'Approved documents':user==='Admin'&&p==='Inbox'?'Corrections and final approvals':workspace[0]
@@ -233,7 +274,8 @@ document.onsubmit=async e=>{
  else if(page==='Reports'){filters=v;return report()}
  else if(page==='Upload'){
  $('#progress').textContent='Reading document… Scans may take a minute.'
- if(v.file.size>5242880)throw Error('Maximum 5 MB')
+ if(v.file.size>5242880)throw Error('Maximum file size is 5 MiB (5,242,880 bytes).')
+ if(!/\.(pdf|jpe?g|png)$/i.test(v.file.name)||!['application/pdf','image/png','image/jpeg'].includes(v.file.type))throw Error('Choose a PDF, JPEG or PNG file.')
  if(!head.dataset.ocr)fd.set('text',await read(v.file))
  const {id}=await api('upload',fd)
  return await load('Documents',id)

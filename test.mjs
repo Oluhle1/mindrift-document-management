@@ -17,7 +17,7 @@ const logins=Object.fromEntries(readFileSync(process.argv[2],'utf8').trim().spli
 const login=role=>call('login',{role,password:logins[role]})
 await login('Admin')
 const fd=new FormData()
-fd.set('file',new File(['%PDF-1.4 test'],'a.pdf',{type:'application/pdf'}))
+fd.set('file',new File(['%PDF-1.4 test\n%%EOF'],'a.pdf',{type:'application/pdf'}))
 fd.set('text','Supplier: Test\nCredit note # CN-01\nTotal 115.00\nVAT 15.00')
 const {id}=await call('upload',fd)
 await call('upload',fd,true)
@@ -47,7 +47,7 @@ const model=source.slice(source.indexOf('function unusualAmounts'),source.indexO
 const score=Function(model+';return unusualAmounts')()
 assert.deepEqual([...score([100,101,102,103,104,5000])],[5000])
 assert.equal(score([100,100,100,100]).size,0)
-fd.set('file',new File(['%PDF-1.4 another'],'b.pdf',{type:'application/pdf'}))
+fd.set('file',new File(['%PDF-1.4 another\n%%EOF'],'b.pdf',{type:'application/pdf'}))
 await login('Admin')
 const duplicate=await call('upload',fd)
 await call('decision',{id:duplicate.id,rev:0,action:'Submit',fields:{...fields,number:'cn 01'}},true)
@@ -55,8 +55,8 @@ await call('decision',{id:duplicate.id,rev:0,action:'Submit',fields:{...fields,n
 assert.equal((await call('state')).docs.find(x=>x.id===duplicate.id).flag,true)
 console.log('Isolation Forest, normalized numbers and vendor warnings passed')
 
-const cloud=Function(readFileSync('worker/index.js','utf8').split('export default')[0]+readFileSync('worker/index.js','utf8').split('export default {fetch:handle}')[1].split('async function handle')[0]+';return cloudRead')()
-const ai={toMarkdown:async()=>({data:'Tax Invoice 47 Total 12.50',format:'text'}),run:async()=>({choices:[{message:{content:JSON.stringify({kind:'Invoice',number:'INV-47',vendor:'Acme',date:'2026-12-01',amount:12.50,vat:1.63})}}]})}
+const cloud=Function(source.split('const html=')[0]+readFileSync('worker/index.js','utf8').split('export default')[0]+readFileSync('worker/index.js','utf8').split('export default {fetch:handle}')[1].split('async function handle')[0]+';return cloudRead')()
+const ai={toMarkdown:async()=>({data:'Tax Invoice 47 Total 12.50',format:'text'}),run:async()=>({choices:[{message:{content:JSON.stringify({kind:'Invoice',heading:'Tax Invoice',number:'INV-47',vendor:'Acme',date:'2026-12-01',amount:12.50,vat:1.63})}}]})}
 assert.match(await cloud(ai,new ArrayBuffer(8),'application/pdf'),/Total: 12.50/)
 assert.match(await cloud(ai,new ArrayBuffer(8),'image/png'),/VAT: 1.63/)
 await assert.rejects(()=>cloud({...ai,toMarkdown:async()=>({data:'Pro forma invoice and quotation 100'})},new ArrayBuffer(8),'application/pdf'))
@@ -116,3 +116,29 @@ assert.equal((await request('upload',sessions.Admin,{})).status,401)
 db.exec('UPDATE attempts SET count=60,untiltime=9999999999999')
 assert.equal((await request('login','',{role:'Admin',password:logins.Admin})).status,429)
 console.log('All roles, 30 approval/rejection checks, file visibility, role claims, cookie rotation, expiry, logout and throttling passed')
+
+// Validate the raw PDF before trusting a model result or falling back to text.
+const invoiceText='TAX INVOICE\nInvoice No: INV-403\nPurchase Order No: PO-110\nTotal: R 115.00'
+const unavailable=async()=>{throw Error('Model unavailable')}
+for(const run of [ai.run,unavailable]){
+ for(const title of ['ACCOUNT STATEMENT','PAYMENT RECEIPT','PURCHASE ORDER','PRO FORMA INVOICE','QUOTATION','DELIVERY NOTE']){
+  const data=title+'\nInvoice Number: INV-403\nTotal: 115.00'
+  await assert.rejects(()=>cloud({run,toMarkdown:async()=>({data})},new ArrayBuffer(8),'application/pdf'),/Only issued/)
+ }
+}
+assert.equal(await cloud({run:unavailable,toMarkdown:async()=>({data:invoiceText})},new ArrayBuffer(8),'application/pdf'),invoiceText)
+await assert.rejects(()=>cloud({run:unavailable},new ArrayBuffer(8),'image/png'),/Image extraction failed/)
+for(const heading of ['Receipt','Credit note','']){
+ const run=async()=>({response:JSON.stringify({kind:'Invoice',number:'INV-44',amount:5,heading})})
+ await assert.rejects(()=>cloud({run},new ArrayBuffer(8),'image/jpeg'))
+}
+const validate=Function('check',source.split('const html=')[0]+';return uploadType')((ok,msg)=>{if(!ok)throw Error(msg)})
+for(const size of [5242880,5242881]){
+ const bytes=new Uint8Array(size)
+ bytes.set(new TextEncoder().encode('%PDF-1.7'))
+ bytes.set(new TextEncoder().encode('%%EOF'),size-5)
+ const file=new File([bytes],'test.pdf',{type:'application/pdf'})
+ if(size===5242880)assert.equal(validate(file,bytes.buffer),'application/pdf')
+ else assert.throws(()=>validate(file,bytes.buffer),/Maximum/)
+}
+console.log('Cloud reader rejection, model outage and exact 5 MiB size checks passed')

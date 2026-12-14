@@ -58,6 +58,14 @@ if __name__=='__main__':
             upload(b'plain text',False)
             upload(b'%PDF-1.4 invalid',False)
             upload(sample('Quotation 700'),False)
+            for title in ['Account Statement','Payment Receipt','Purchase Order','Purchase Order No: PO-100','Quotation','Pro forma invoice','Delivery note','Bank statement','Proof of payment','Credit note request','Estimate']:
+                upload(sample(title+'  Invoice reference: INV-404'),False)
+            upload(sample('Payment receipt  Invoice reference: INV-441',True),False,png=True)
+            for name,mime,data in [('invoice.docx','application/pdf',invoice),('a.pdf','image/jpeg',invoice),('a.png','image/png',invoice),('a.pdf','application/pdf',b''),('a.pdf','application/pdf',invoice[:-12])]:
+                post('Admin','upload',False,files={'file':(name,data,mime)})
+            post('Admin','upload',False,files=[('file',('one.pdf',invoice,'application/pdf')),('file',('two.pdf',invoice,'application/pdf'))])
+            assert not rows('Admin'), 'Rejected upload created a draft'
+            print('Unrelated financial documents, mismatched types, empty, damaged and multiple files rejected')
             upload(b'x'*5242881,False)
             doc=upload(invoice)['id']
             upload(invoice,False)
@@ -90,6 +98,11 @@ if __name__=='__main__':
             scan=rows('Admin')[0]
             assert scan['kind']=='Credit note' and scan['amount']==115000 and scan['vat']==15000,scan
             print('OCR result',scan['number'],scan['vendor'],scan['date'])
+            jpg=BytesIO()
+            Image.open(BytesIO(sample('Tax Invoice No: INV-997',True))).save(jpg,format='JPEG',quality=95)
+            post('Admin','upload',files={'file':('sample.JPG',jpg.getvalue(),'image/jpeg')})
+            upload(sample('Tax Invoice No: INV-998    Purchase Order No: PO-22'))
+            assert len(rows('Admin'))==4
             post('Admin','logout',json={})
             assert sessions['Admin'].get(base+'/state').json()=={}
             proc.terminate();proc.wait()

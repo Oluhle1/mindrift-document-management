@@ -19,6 +19,10 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as w:
             return page
         admin=workspace('Admin')
         admin.get_by_text('+ Upload',exact=True).click()
+        admin.locator('input[type=file]').set_input_files(dict(name='statement.pdf',mimeType='application/pdf',buffer=sample('Account Statement   Invoice reference: INV-404')))
+        admin.get_by_text('Read document →',exact=True).click()
+        admin.get_by_text('Only issued invoices',exact=False).wait_for()
+        assert admin.locator('[name=file]').is_visible()
         admin.locator('input[type=file]').set_input_files(dict(name='invoice.pdf',mimeType='application/pdf',buffer=sample('Tax Invoice Number: INV-401')))
         admin.get_by_text('Read document →',exact=True).click()
         assert admin.locator('[name=number]').input_value()=='INV-401'

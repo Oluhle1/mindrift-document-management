@@ -42,16 +42,15 @@ async function localApi(route,payload){
  if(route==='upload'){
  check(user==='Admin','Only Admin can upload new documents')
  const form=payload,f=form.get('file'),raw=form.get('text')
- check(f?.size>0&&f.size<=5242880,'Maximum 5 MB')
- const b=await f.arrayBuffer(),id=await digest(b),sig=hex(b.slice(0,8))
- const type=sig.startsWith('255044462d')?'application/pdf':sig.startsWith('ffd8ff')?'image/jpeg':sig==='89504e470d0a1a0a'?'image/png':''
- check(type&&type===f.type,'Upload a PDF, JPEG or PNG')
- check(typeof raw==='string'&&!/\b(?:pro[ -]?forma|quotation)\b/i.test(raw.slice(0,140))&&/\b(invoice|credit\s*note)\b/i.test(raw)&&/\b(total|amount|vat|balance)\b/i.test(raw)&&/\d/.test(raw),'Could not identify an invoice or credit note')
+ check(form.getAll('file').length===1&&f instanceof Blob,'Select one document.')
+ check(f.size>0&&f.size<=5242880,'Select a non-empty file up to 5 MiB.')
+ const b=await f.arrayBuffer(),type=uploadType(f,b),id=await digest(b)
+ const draft=extract(raw)
 
  return storeData('readwrite',(rows,docs,files)=>{
  check(!rows.some(d=>d.id===id),'Duplicate file')
  files.add(f,id)
- docs.add({id,owner:user,stage:0,rev:0,num:null,data:JSON.stringify(extract(raw)),history:[event('Uploaded')]},id)
+ docs.add({id,owner:user,stage:0,rev:0,num:null,data:JSON.stringify(draft),history:[event('Uploaded')]},id)
  return {id}
  })
  }

@@ -73,3 +73,7 @@ Use synthetic English ZAR documents. One account represents each role. The recor
 | Viewer | Read-only register | Inspect submitted documents and activity and export reports without modifying records |
 
 Only Admin can start new uploads. Previous uploaders retain access to their own documents and corrections. The Worker checks access to both records and original files. The local demo simulates those rules. On an existing Pages installation, run node scripts/standalone.mjs from the deployment folder after updating ui.js and worker/index.js. Keep the deployed wrangler.json and local credentials.
+
+### Upload checks
+
+Admin → Upload accepts one PDF, PNG or JPEG up to 5 MiB (5,242,880 bytes). The server checks the extension, declared type, file markers, document heading, reference or date and total before storing the original or creating a draft. A reference to an invoice on a statement, receipt or purchase order is insufficient. A valid invoice may include an order reference below its title. If the PDF model is unavailable only independently validated text can proceed. Image uploads need a readable matching title from the model. Unclear layouts can be rejected. Use a clear PNG or JPEG for scanned pages. These checks classify documents, not their authenticity.
