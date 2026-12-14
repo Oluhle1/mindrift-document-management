@@ -53,11 +53,11 @@ async function handle(req,{DB,FILES,AI,readDocument}){
  if(path==='/state'){
  if(!user)return json({})
  const rows=(await DB.prepare('SELECT * FROM docs ORDER BY rowid DESC').all()).results
- return json({user,docs:rows.filter(r=>r.stage!==0||r.owner===user).map(r=>({...r,...JSON.parse(r.data),history:JSON.parse(r.history)}))})
+ return json({user,docs:rows.filter(r=>canReadDocument(user,r)).map(r=>({...r,...JSON.parse(r.data),history:JSON.parse(r.history)}))})
  }
  if(path.startsWith('/file/')){
  const id=path.slice(6)
- check(user&&await sql('SELECT id FROM docs WHERE id=? AND (stage<>0 OR owner=?)',id,user).first())
+ check(user&&canReadDocument(user,await sql('SELECT owner,stage,history FROM docs WHERE id=?',id).first()))
  const f=await FILES.get(id)
  return new Response(f.body,{headers:{'Content-Type':f.httpMetadata.contentType,'Content-Disposition':'attachment; filename="original.'+f.httpMetadata.contentType.split('/')[1]+'"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
  }
@@ -83,6 +83,7 @@ async function handle(req,{DB,FILES,AI,readDocument}){
  check(user!=='Viewer')
  const event=(action,comment='',stage=0)=>({user,action,comment,stage,time:new Date().toISOString()})
  if(path==='/upload'){
+ check(user==='Admin','Only Admin can upload new documents')
  const form=await req.formData(),f=form.get('file')
  check(f?.size>0&&f.size<=5242880,'Maximum 5 MB')
  const b=await f.arrayBuffer(),id=await digest(b),sig=hex(b.slice(0,8))

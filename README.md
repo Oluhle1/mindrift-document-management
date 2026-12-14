@@ -61,3 +61,15 @@ The browser test needs Chrome. For interactive local testing run node server.mjs
 ## Limitations
 
 Use synthetic English ZAR documents. One account represents each role. The record history identifies the account, so shared passwords cannot distinguish people. Cloudflare receives document contents for inference. Recognition can fail on unfamiliar layouts or poor scans. Review all fields. Exports require CDN access. The application loads the full accessible register and has no antivirus service. Local OCR tests and simulated Workers AI responses do not measure production model accuracy.
+
+## Role workspaces
+
+| Account | Home | Access |
+| --- | --- | --- |
+| Admin | Document intake | Upload and submit, correct returned files, track submitted items, export reports and cover final approval |
+| Reviewer | Invoice review | Compare the original and extracted fields, inspect duplicate warnings, approve or reject step 1 and revisit prior decisions |
+| Manager | Manager approval | Check spending and the reviewer’s decision, approve or reject step 2 and revisit prior decisions |
+| Finance | Final approval | Check signed gross and VAT, approve or reject step 3, view approved items and report on final-stage and approved documents |
+| Viewer | Read-only register | Inspect submitted documents and activity and export reports without modifying records |
+
+Only Admin can start new uploads. Previous uploaders retain access to their own documents and corrections. The Worker checks access to both records and original files. The local demo simulates those rules. On an existing Pages installation, run node scripts/standalone.mjs from the deployment folder after updating ui.js and worker/index.js. Keep the deployed wrangler.json and local credentials.

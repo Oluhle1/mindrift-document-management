@@ -14,7 +14,7 @@ with sync_playwright() as w:
   for t in ['invoice','credit note']:
    role('Admin');click('+ Upload');click('Try sample '+t);click('Submit');p.wait_for_selector('table')
    for r in ['Reviewer','Manager','Finance']:
-    role(r);click('Inbox · 1');p.get_by_role('heading',name='Waiting for you').wait_for();click('Open ↗');click('Approve');p.wait_for_selector('table')
+    role(r);p.get_by_text('Inbox · 1',exact=True).wait_for();click('Open ↗');click('Approve');p.locator('[role=status]').wait_for()
   role('Viewer');p.reload();p.wait_for_selector('table');print(p.locator('body').inner_text());click('Reports');p.get_by_role('heading',name='Spending insights').wait_for();print(p.locator('body').inner_text()[:420])
   assert p.locator('span.s4').count()==2
   assert '1035' in ''.join(p.locator('body').inner_text().split())

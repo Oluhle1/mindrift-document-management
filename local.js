@@ -34,12 +34,13 @@ async function localApi(route,payload){
  return {}
  }
  if(route==='logout'){sessionStorage.removeItem('mindrift-role');return {}}
- if(route==='state')return !demoRoles.includes(user)?{}:storeData('readonly',rows=>({user,docs:rows.filter(d=>d.stage!==0||d.owner===user).map(d=>({...d,...JSON.parse(d.data)})).sort((a,b)=>b.history[0].time.localeCompare(a.history[0].time))}))
+ if(route==='state')return !demoRoles.includes(user)?{}:storeData('readonly',rows=>({user,docs:rows.filter(d=>canReadDocument(user,d)).map(d=>({...d,...JSON.parse(d.data)})).sort((a,b)=>b.history[0].time.localeCompare(a.history[0].time))}))
  check(demoRoles.includes(user))
- if(route==='file')return storeData('readonly',(rows,docs,files)=>files.get(payload))
+ if(route==='file')return storeData('readonly',(rows,docs,files)=>{check(canReadDocument(user,rows.find(d=>d.id===payload)));return files.get(payload)})
  check(user!=='Viewer')
  const event=(action,comment='',stage=0)=>({user,action,comment,stage,time:new Date().toISOString()})
  if(route==='upload'){
+ check(user==='Admin','Only Admin can upload new documents')
  const form=payload,f=form.get('file'),raw=form.get('text')
  check(f?.size>0&&f.size<=5242880,'Maximum 5 MB')
  const b=await f.arrayBuffer(),id=await digest(b),sig=hex(b.slice(0,8))

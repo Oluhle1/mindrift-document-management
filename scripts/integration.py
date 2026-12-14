@@ -54,7 +54,7 @@ if __name__=='__main__':
             assert 'data-ocr=server' in requests.Client(trust_env=False).get(base).text
             post('Viewer','login',False,json=dict(role='Admin',password='wrong'))
             invoice=sample('Tax Invoice Number: INV-401')
-            upload(invoice,False,'Viewer')
+            for role in ['Viewer','Manager','Reviewer','Finance']:upload(invoice,False,role)
             upload(b'plain text',False)
             upload(b'%PDF-1.4 invalid',False)
             upload(sample('Quotation 700'),False)
@@ -68,6 +68,10 @@ if __name__=='__main__':
             def decide(role,rev,action,ok=True,comment=''):
                 return post(role,'decision',ok,json=dict(id=doc,rev=rev,action=action,comment=comment,fields=fields))
             decide('Admin',0,'Submit')
+            assert len(rows('Reviewer'))==1
+            for role in ['Manager','Finance']:
+                assert not rows(role)
+                assert not sessions[role].get(base+'/file/'+doc).is_success
             decide('Manager',1,'Approve',False)
             decide('Viewer',1,'Approve',False)
             decide('Reviewer',1,'Reject',False)
@@ -75,7 +79,10 @@ if __name__=='__main__':
             decide('Admin',2,'Submit')
             decide('Reviewer',3,'Approve')
             decide('Reviewer',3,'Approve',False)
+            assert rows('Manager')[0]['stage']==2 and not rows('Finance')
+            assert sessions['Manager'].get(base+'/file/'+doc).content==invoice
             decide('Manager',4,'Approve')
+            assert rows('Finance')[0]['stage']==3
             decide('Finance',5,'Approve')
             assert rows('Viewer')[0]['stage']==4
             assert sessions['Viewer'].get(base+'/file/'+doc).content==invoice
