@@ -117,9 +117,9 @@ function client(){
 
 const $=s=>document.querySelector(s),out=$('section'),head=$('header'),error=$('#err')
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const money=x=>(x/100).toLocaleString('en-ZA',{style:'currency',currency:'ZAR'})
+const money=x=>{const n=Number(x)/100,formatted=Math.abs(n).toLocaleString('en-ZA',{style:'currency',currency:'ZAR'});return n<0?'-'+formatted:formatted}
 const pages=typeof localApi==='function'
-let docs,user,page='Documents',selected,filters={}
+let docs,user,page='Documents',selected,filters={},knownWaiting=0
 const status=d=>d.stage===4?'Approved':d.stage===-1?'Rejected':d.stage===0?'Draft':'Pending'
 const next=d=>['Uploader','Reviewer','Manager','Finance / Admin','Complete'][d.stage]||'Uploader'
 const mine=d=>d.stage>0&&d.stage<4&&next(d).includes(user)||d.stage===-1&&d.owner===user
@@ -147,6 +147,7 @@ async function load(p,id){
  ;({user,docs}=await api('state'))
 
  if(prior!==user)filters={}
+ knownWaiting=(docs||[]).filter(mine).length
  const workspace=workspaces[user]
  const tabs=workspace?.[2]||[]
  if(!tabs.includes(p))p=tabs[0]
@@ -166,10 +167,17 @@ async function load(p,id){
  const metric=(label,value)=>'<article><small>'+label+'</small><strong>'+value+'</strong></article>'
  const overview=p==='Inbox'?'<div class="grid"><article class="hero"><small>Waiting for you</small><strong>'+rows.length+'</strong></article>'+metric('Queue total',money(total(rows)))+metric(user==='Reviewer'?'Possible duplicates':user==='Finance'?'VAT to check':'Credit notes',user==='Reviewer'?rows.filter(d=>d.flag).length:user==='Finance'?money(total(rows,'vat')):rows.filter(d=>d.amount<0).length)+'</div>':p==='History'?'':cards(rows.filter(d=>d.stage===4),'Approved spend',rows)
  const intro=p==='Inbox'&&user!=='Admin'?'STEP '+({Reviewer:1,Manager:2,Finance:3})[user]+' OF 3':p.toUpperCase()
- out.innerHTML=`<small>${pages?'LOCAL DEMO':'PAYABLES'} / ${intro}</small><h1 style="margin-bottom:6px">${title}</h1><p style="margin:0 0 24px;color:#526960">${p==='History'?'Documents you previously approved or returned.':p==='Approved'?'Finalised invoices and credit notes.':workspace[1]}</p>`+overview+(p==='Inbox'&&!rows.length?'<div class="panel">Nothing is waiting for your decision. The inbox count refreshes every 30 seconds.</div>':table(rows))
+ out.innerHTML=`<small>${pages?'LOCAL DEMO':'PAYABLES'} / ${intro}</small><h1 style="margin-bottom:6px">${title}</h1><p style="margin:0 0 24px;color:#526960">${p==='History'?'Documents you previously approved or returned.':p==='Approved'?'Finalised invoices and credit notes.':workspace[1]}</p>`+(p==='Inbox'?'<p>Approval process · exactly 3 stages · 1 Reviewer · 2 Manager · 3 Finance. Admin can cover stage 3.</p>':'')+notifications(docs)+overview+(rows.length?table(rows):p==='Inbox'?'': '<div class="panel">No documents here yet.</div>')
+}
+function notifications(list){
+ const items=(list||[]).filter(mine)
+ if(user==='Viewer'||page==='Upload'||page==='Reports')return ''
+ if(page!=='Inbox'&&!items.length)return ''
+ const body=items.map(d=>`<li><button type="button" data-id="${d.id}">${esc(d.number)||'Document'} · ${esc(d.vendor)||'Unknown vendor'} · ${d.amount==null?'Amount pending':money(d.amount)}</button> is waiting for ${d.stage===-1?'your correction':esc(user)+' · step '+d.stage+' of 3'}.</li>`).join('')
+ return `<div class="panel" aria-label="Notifications"><h2>Notifications</h2><p>In-app alert for the next approver. A document appears here when it reaches your stage, and the inbox count refreshes every 30 seconds.</p>${body?'<ul>'+body+'</ul>':'<p>No documents are waiting for you.</p>'}</div>`
 }
 const total=(rows,k='amount')=>rows.reduce((a,d)=>a+d[k],0)
-function cards(rows,title,all=rows){return `<div class="grid"><article class="hero"><small>${title}</small><strong>${money(total(rows))}</strong></article><article><small>Net VAT</small><strong>${money(total(rows,'vat'))}</strong></article><article><small>Pending approval</small><strong>${all.filter(d=>status(d)==='Pending').length}</strong></article></div>`}
+function cards(rows,title,all=rows){const credits=rows.filter(d=>d.amount<0);return `<div class="grid"><article class="hero"><small>${title}</small><strong>${money(total(rows))}</strong></article><article><small>Credit notes</small><strong class="red">${money(total(credits))}</strong></article><article><small>Net VAT</small><strong>${money(total(rows,'vat'))}</strong></article><article><small>Pending approval</small><strong>${all.filter(d=>status(d)==='Pending').length}</strong></article></div>`}
 function table(rows){return `<div class="panel">${rows.length?`<table><tr><th>Document</th><th>Vendor</th><th>Date</th><th>Gross</th><th>Status</th><th>Next</th><th></th></tr>${rows.map(d=>`<tr><td>${esc(d.number)||'Draft'}<br><small>${d.kind}</small></td><td>${esc(d.vendor)}${d.flag?' ⚠':''}</td><td>${esc(d.date)}</td><td class="${d.amount<0?'red':''}">${d.amount==null?'Check amount':money(d.amount)}</td><td><span class="s${d.stage}">${status(d)}</span></td><td>${next(d)}</td><td><button data-id="${d.id}">Open ↗</button></td></tr>`).join('')}</table>`:'No documents here yet.'}</div>`}
 function detail(d){
  const edit=d.stage<1&&d.owner===user
@@ -180,10 +188,10 @@ function detail(d){
  const field=(k,type='text')=>input(k,labels[k]+(edit&&missing.includes(k)?' · Enter value':''),show(d,k),type)
  const comparison=initial?'<details class="panel"><summary>Original extraction · '+esc(initial.reader||'Document')+'</summary><table><tr><th>Field</th><th>Extracted</th><th>Saved</th></tr>'+Object.keys(labels).map(k=>'<tr><td>'+labels[k]+'</td><td>'+esc(show(initial,k)||'Missing')+'</td><td>'+esc(show(d,k)||'Missing')+'</td></tr>').join('')+'</table></details>':''
  const hint=edit?'<p><b>'+esc(initial?.reader||'Document')+'</b> · Check all five fields against the original before submitting. Enter positive amounts for credit notes.</p>'+(missing.length?'<p class="red">Missing values · '+missing.map(k=>labels[k]).join(', ')+'. Enter 0 for VAT only if no VAT applies.</p>':''):'' 
- const tips={1:'Compare the original with the vendor, number, date and amounts below.',2:'Review the spending and the first approval in Activity.',3:'Check the VAT and signed total. This is the final decision.'}
+ const tips={1:'Compare the original with the vendor, number, date and amounts below.',2:'Review the spending and the first approval in the audit trail.',3:'Check the VAT and signed total. This is the final decision.'}
  const guidance=edit&&d.stage===-1?'Returned for correction · '+esc(d.history.at(-1).comment):mine(d)&&!edit?'Step '+d.stage+' of 3 · '+tips[d.stage]:edit?'Verify the extracted fields before submitting.':'Read only · '+status(d)
  const banner='<div class="panel"><b>'+guidance+'</b>'+(edit?'':'<p>Net before VAT '+money(d.amount-d.vat)+' · VAT '+money(d.vat)+' · Gross '+money(d.amount)+'</p>')+'</div>'
- out.innerHTML=banner+`<a href="/file/${d.id}">Download original ↓</a><h1>${edit?'Review extracted fields':esc(d.number)}</h1>${hint}${d.flag?'<p class="red">Possible duplicate · Same vendor and amount</p>':''}<form class="panel"><fieldset style="border:none;padding:0" ${edit?'':'disabled'}><div class="grid"><label>Type${select('kind',['Invoice','Credit note'],d.kind)}</label>${field('vendor')}${field('number')}${field('date','date')}${field('amount','number')}${field('vat','number')}</div></fieldset>${edit?'<button class="primary">Submit</button>':mine(d)?input('comment','Comment · required for rejection','','text',false)+'<button class="primary">Approve</button> <button class="red">Reject</button>':''}</form>${comparison}<h2>Activity · ${status(d)}</h2><div class="panel">${d.history.map(e=>`<b>${e.user} · ${e.action}</b> ${e.stage>0?'Step '+e.stage:''} <small>${new Date(e.time).toLocaleString()}</small><div>${esc(e.comment)}</div><hr>`).join('')}</div>`
+ out.innerHTML=banner+`<a href="/file/${d.id}">Download original ↓</a><h1>${edit?'Review extracted fields':esc(d.number)}</h1>${hint}${d.flag?'<p class="red">Possible duplicate · Same vendor and signed amount. Identical files and invoice numbers are rejected.</p>':''}<form class="panel"><fieldset style="border:none;padding:0" ${edit?'':'disabled'}><div class="grid"><label>Type${select('kind',['Invoice','Credit note'],d.kind)}</label>${field('vendor')}${field('number')}${field('date','date')}${field('amount','number')}${field('vat','number')}</div></fieldset>${edit?'<button class="primary">Submit</button>':mine(d)?input('comment','Comment · required for rejection','','text',false)+'<button class="primary">Approve</button> <button class="red">Reject</button>':''}</form>${comparison}<h2>Audit trail</h2><div class="panel"><table><tr><th>Who</th><th>Action</th><th>When</th><th>Comment</th></tr>${d.history.map(e=>`<tr><td>${esc(e.user)}</td><td>${esc(e.action)}${e.stage>0?' · step '+e.stage+' of 3':''}</td><td>${esc(new Date(e.time).toLocaleString())}</td><td>${esc(e.comment)||'—'}</td></tr>`).join('')}</table></div>`
 }
 const script=url=>new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=url;s.onload=resolve;s.onerror=()=>reject(Error('Unable to load document library. Check connection.'));document.head.append(s)})
 async function read(file){
@@ -255,8 +263,13 @@ function report(){
  }
  const outliers=unusualAmounts(amounts)
  const unusual=rows.filter(d=>outliers.has(d.amount))
- exportRows=[[mode,'Count','Ex VAT','VAT','Gross'],...summary,['Total',rows.length,(total(rows)-total(rows,'vat'))/100,total(rows,'vat')/100,total(rows)/100],[],['Date','Vendor','Number','Status','VAT','Gross'],...rows.map(d=>[d.date,d.vendor,d.number,status(d),d.vat/100,d.amount/100])]
- out.innerHTML=`<h1>Reports</h1>${user==='Finance'?'<p>Final approval queue and approved documents only.</p>':''}<form class="panel"><div class="grid"><label>Report${select('mode',['Spend summary','Vendor analysis','Approval status','VAT report'],mode)}</label><label>Status${select('status',['All','Pending','Approved','Rejected'],f.status)}</label>${['from','to','vendor','min','max'].map((k,i)=>input(k,['From','To','Vendor','Minimum ZAR','Maximum ZAR'][i],f[k],['date','date','text','number','number'][i],false)).join('')}</div><button class="primary">Apply filters</button> <button type=button data-export="PDF">PDF ↓</button> <button type=button data-export="Excel">Excel ↓</button></form>`+cards(rows,'Filtered spend')+`<div class="panel"><h2>${esc(mode)}</h2><table>${exportRows.slice(0,summary.length+2).map((r,i)=>'<tr>'+r.map((v,j)=>'<td>'+(i&&j>1?money(v*100):esc(v))+'</td>').join('')+'</tr>').join('')}</table><h2>Spending insights</h2>${top?'Highest net spend · '+esc(top[0])+' '+money(total(top[1])):'No data'}<p>${months.length===2?'Change from '+months[0][0]+' to '+months[1][0]+' · '+money(total(months[1][1])-total(months[0][1])):'Two months of records needed for a trend.'}</p>${amounts.length<4?'Isolation Forest needs at least four invoices.':'Isolation Forest · Unusually high invoices · '+(unusual.map(d=>esc(d.number)).join(', ')||'None')}</div>`+table(rows)
+ const invoices=rows.filter(d=>d.amount>0),credits=rows.filter(d=>d.amount<0)
+ const line=(label,group)=>[label,group.length,(total(group)-total(group,'vat'))/100,total(group,'vat')/100,total(group)/100]
+ exportRows=[[mode,'Count','Ex VAT','VAT','Gross'],...summary,line('Invoices',invoices),line('Credit notes',credits),line('Net total',rows),[],['Date','Vendor','Number','Kind','Status','VAT','Gross'],...rows.map(d=>[d.date,d.vendor,d.number,d.kind,status(d),d.vat/100,d.amount/100])]
+ const trend=months.length===2?months[0][0]+' to '+months[1][0]+' · '+money(total(months[1][1])-total(months[0][1])):'Two months of records are needed.'
+ const anomaly=amounts.length<4?'Isolation Forest needs at least four invoices.':'Isolation Forest · unusually high invoices · '+(unusual.map(d=>esc(d.number)).join(', ')||'None')
+ const spend=top?esc(top[0])+' '+money(total(top[1])):'No data'
+ out.innerHTML=`<h1>Reports</h1><p>Filter by date, vendor, status and signed amount. Credit notes are negative and reduce gross and VAT in this table and in the PDF and Excel files.</p>${user==='Finance'?'<p>Final approval queue and approved documents only.</p>':''}<form class="panel"><div class="grid"><label>Report${select('mode',['Spend summary','Vendor analysis','Approval status','VAT report'],mode)}</label><label>Status${select('status',['All','Pending','Approved','Rejected'],f.status)}</label>${['from','to','vendor','min','max'].map((k,i)=>input(k,['From','To','Vendor','Minimum signed ZAR','Maximum signed ZAR'][i],f[k],['date','date','text','number','number'][i],false)).join('')}</div><button class="primary">Apply filters</button> <button type=button data-export="PDF">PDF ↓</button> <button type=button data-export="Excel">Excel ↓</button></form>`+cards(rows,'Filtered spend')+`<div class="panel"><h2>${esc(mode)}</h2><table>${exportRows.slice(0,summary.length+4).map((r,i)=>'<tr>'+r.map((v,j)=>'<td>'+(i&&j>1?money(v*100):esc(v))+'</td>').join('')+'</tr>').join('')}</table><h2>AI Insights</h2><h3>Trends</h3><p>${trend}</p><h3>Anomalies</h3><p>${anomaly} Credit notes are excluded from the forest and still reduce net spend.</p><h3>Spending insights</h3><p>Highest net spend · ${spend}. Credit notes in this filter · ${money(total(credits))}.</p></div>`+table(rows)
 }
 async function download(type){
  const cdn='https://cdn.jsdelivr.net/npm/'
@@ -270,7 +283,7 @@ async function download(type){
  if(!window.jspdfAutoTable&&!window.jspdf.jsPDF.API.autoTable)await script(cdn+'jspdf-autotable@5.0.2/dist/jspdf.plugin.autotable.min.js')
  const pdf=new jspdf.jsPDF()
  pdf.text('MindRift / Payables (ZAR)',14,16)
- pdf.autoTable({startY:22,body:exportRows.map(r=>[...r,...Array(6-r.length).fill('')])})
+ pdf.autoTable({startY:22,body:exportRows.map(r=>[...r,...Array(Math.max(0,7-r.length)).fill('')])})
  pdf.save('MindRift.pdf')
  }
 }
@@ -319,7 +332,7 @@ document.onsubmit=async e=>{
  const notice=document.createElement('p')
  notice.className='panel'
  notice.setAttribute('role','status')
- notice.textContent=action==='Submit'?'Submitted for review.':action==='Reject'?'Returned to the uploader.':stage===3?'Final approval recorded.':stage===1?'Approved and sent to Manager.':'Approved and sent to Finance.'
+ notice.textContent=action==='Submit'?'Submitted. Reviewer is notified for approval step 1 of 3.':action==='Reject'?'Rejected. The uploader is notified and your comment is on the audit trail.':stage===3?'Final approval recorded. Step 3 of 3 is complete.':stage===1?'Approved. Manager is notified for step 2 of 3.':'Approved. Finance and Admin are notified for step 3 of 3.'
  out.prepend(notice)
  return
  }
@@ -336,6 +349,6 @@ document.onsubmit=async e=>{
  }catch(e){fail(e);if($('#progress'))$('#progress').textContent=''}finally{b.disabled=false}
 }
 load().catch(fail)
-setInterval(async()=>{if(user&&$('nav')){try{const s=await api('state');if(s.user!==user)return load();const inbox=$('nav [data-page=Inbox]');if(inbox)inbox.textContent='Inbox · '+s.docs.filter(mine).length}catch{}}},30000)
+setInterval(async()=>{if(user&&$('nav')){try{const s=await api('state');if(s.user!==user)return load();const waiting=s.docs.filter(mine);const inbox=$('nav [data-page=Inbox]');if(inbox)inbox.textContent='Inbox · '+waiting.length;if(waiting.length>knownWaiting){const note=document.createElement('p');note.className='panel';note.setAttribute('role','status');const added=waiting.length-knownWaiting;note.textContent='Notification · '+added+' document'+(added>1?'s are':' is')+' waiting for your approval.';out.prepend(note)}knownWaiting=waiting.length}catch{}}},30000)
 }
 

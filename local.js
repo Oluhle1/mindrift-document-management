@@ -58,7 +58,7 @@ async function localApi(route,payload){
  const {id,rev,action,comment='',fields}=payload
  const doc=rows.find(d=>d.id===id)
  check(doc&&doc.rev===rev,'Record changed. Refresh first.')
- let {stage,num}=doc,data=JSON.parse(doc.data),history=doc.history
+ let {stage,num}=doc,data=JSON.parse(doc.data),history=doc.history,notified=[]
  check(typeof comment==='string'&&comment.length<=500,'Maximum 500 characters')
  if(action==='Submit'){
  check(doc.owner===user&&[0,-1].includes(stage))
@@ -70,19 +70,26 @@ async function localApi(route,payload){
  const sign=kind==='Invoice'?1:-1
  const original=data.original||(doc.stage===0?data:null)
  data={vendor:vendor.trim(),date,number:number.trim(),kind,amount:sign*Math.round(amount*100),vat:sign*Math.round(vat*100),original}
- check(!rows.some(d=>d.id!==id&&d.num===num),'Duplicate document number')
+ check(!rows.some(d=>d.id!==id&&d.num===num),'Duplicate invoice number')
  const match={results:rows.filter(d=>d.id!==id&&d.num)}
  data.flag=match.results.some(r=>{const d=JSON.parse(r.data);return normalize(d.vendor)===normalize(vendor)&&d.amount===data.amount})
  stage=1
+ notified=['Reviewer']
  }else{
  check(stage>=1&&stage<=3&&(roles[stage]===user||stage===3&&user==='Admin'))
  check(action==='Approve'||action==='Reject'&&comment.trim(),'A rejection reason is required')
- if(action==='Approve')check(!history.some(e=>e.action==='Approve'&&e.user===user&&e.stage!==stage),'Separate approvers required')
- stage=action==='Approve'?stage+1:-1
+ if(action==='Approve'){
+  check(!history.some(e=>e.action==='Approve'&&e.user===user&&e.stage!==stage),'Separate approvers required')
+  stage+=1
+  notified=stage===2?['Manager']:stage===3?['Finance','Admin']:[]
+ }else{
+  stage=-1
+  notified=[doc.owner]
+ }
  }
  history.push(event(action,comment,doc.stage))
 
  docs.put({...doc,stage,num,data:JSON.stringify(data),history,rev:rev+1},id)
- return {}
+ return {notified}
  })
 }

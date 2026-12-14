@@ -131,7 +131,7 @@ async function handle(req,{DB,FILES,AI,readDocument}){
  const doc=await sql('SELECT * FROM docs WHERE id=?',id).first()
  permit(canReadDocument(user,doc))
  check(doc.rev===rev,'Record changed. Refresh first.',409)
- let {stage,num}=doc,data=JSON.parse(doc.data),history=JSON.parse(doc.history)
+ let {stage,num}=doc,data=JSON.parse(doc.data),history=JSON.parse(doc.history),notified=[]
  check(typeof comment==='string'&&comment.length<=500,'Maximum 500 characters')
  if(action==='Submit'){
  permit(doc.owner===user&&[0,-1].includes(stage))
@@ -143,18 +143,26 @@ async function handle(req,{DB,FILES,AI,readDocument}){
  const sign=kind==='Invoice'?1:-1
  const original=data.original||(doc.stage===0?data:null)
  data={vendor:vendor.trim(),date,number:number.trim(),kind,amount:sign*Math.round(amount*100),vat:sign*Math.round(vat*100),original}
+ check(!await sql('SELECT id FROM docs WHERE num=? AND id<>?',num,id).first(),'Duplicate invoice number')
  const match=await sql('SELECT id,data FROM docs WHERE id<>? AND num IS NOT NULL',id).all()
  data.flag=match.results.some(r=>{const d=JSON.parse(r.data);return normalize(d.vendor)===normalize(vendor)&&d.amount===data.amount})
  stage=1
+ notified=['Reviewer']
  }else{
  permit(stage>=1&&stage<=3&&(roles[stage]===user||stage===3&&user==='Admin'))
  check(action==='Approve'||action==='Reject'&&comment.trim(),'A rejection reason is required')
- if(action==='Approve')check(!history.some(e=>e.action==='Approve'&&e.user===user&&e.stage!==stage),'Separate approvers required',403)
- stage=action==='Approve'?stage+1:-1
+ if(action==='Approve'){
+  check(!history.some(e=>e.action==='Approve'&&e.user===user&&e.stage!==stage),'Separate approvers required',403)
+  stage+=1
+  notified=stage===2?['Manager']:stage===3?['Finance','Admin']:[]
+ }else{
+  stage=-1
+  notified=[doc.owner]
+ }
  }
  history.push(event(action,comment,doc.stage))
  const result=await sql('UPDATE docs SET stage=?,num=?,data=?,history=?,rev=rev+1 WHERE id=? AND rev=?',stage,num,JSON.stringify(data),JSON.stringify(history),id,rev).run()
  check(result.meta.changes,'Record changed. Refresh first.')
- return json({})
- }catch(e){return Response.json({error:/UNIQUE/i.test(e.message)?'Duplicate number or file':e instanceof InputError?e.message:'Unable to process request. Check the file and try again.'},{status:e instanceof InputError?e.status:400,headers:{'Cache-Control':'no-store'}})}
+ return json({notified})
+ }catch(e){return Response.json({error:/UNIQUE constraint failed: docs\.num/i.test(e.message)?'Duplicate invoice number':/UNIQUE/i.test(e.message)?'Duplicate file':e instanceof InputError?e.message:'Unable to process request. Check the file and try again.'},{status:e instanceof InputError?e.status:400,headers:{'Cache-Control':'no-store'}})}
 }
