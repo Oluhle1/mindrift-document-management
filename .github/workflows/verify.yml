@@ -22,3 +22,11 @@ jobs:
         run: |
           python -m pip install playwright
           python scripts/browser_test.py
+      - name: Test actual file extraction and server permissions
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y poppler-utils tesseract-ocr fonts-dejavu-core
+          python -m pip install httpx reportlab pillow
+          python scripts/integration.py
+      - name: Validate Cloudflare bundle without publishing
+        run: node scripts/deploy.mjs --check

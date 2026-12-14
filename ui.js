@@ -2,7 +2,7 @@ function extract(raw){
  const lines=raw.split(/\n/).map(s=>s.trim()).filter(Boolean)
  const credit=/credit\s*note/i.test(raw)
  const date=raw.match(/\b(\d{4})[-/.](\d\d)[-/.](\d\d)\b/)||raw.match(/\b(\d\d)[-/.](\d\d)[-/.](\d{4})\b/)
- const number=raw.match(/(?:invoice|credit\s*note|document|inv)\s*(?:number|no\.?|#|ref|nr)\s*[:#-]?\s*([a-z0-9/-]*\d[a-z0-9/-]*)/i)?.[1]||raw.match(/\b(?:INV|CN)[- /]?\d+\b/i)?.[0]||''
+ const number=raw.match(/(?:invoice|credit\s*note)\s*(?:number|no\.?|#|nr)\s*[:#-]?\s*([a-z0-9][a-z0-9 ./_-]{0,50})$/im)?.[1]?.trim()||raw.match(/(?:invoice|credit\s*note|document|inv)\s*(?:number|no\.?|#|ref|nr)\s*[:#-]?\s*([a-z0-9/-]*\d[a-z0-9/-]*)/i)?.[1]||raw.match(/\b(?:INV|CN)[- /]?\d+\b/i)?.[0]||''
  function money(re){
  for(const l of [...lines].reverse())if(re.test(l)){
  const x=l.match(/\d+(?:[ ,]\d{3})*(?:[.,]\d\d)?/g)?.at(-1)
@@ -49,7 +49,7 @@ async function load(p='Documents',id){
  if(!user){out.innerHTML=`<form class="panel login"><small>PAYABLES WORKSPACE</small><h1>Sign in</h1>Account${select('role',['Admin','Reviewer','Manager','Finance','Viewer'])}${input('password','Password','','password')}<button class="primary">Sign in →</button></form>`;return}
  head.innerHTML+=`<nav>${['Documents','Inbox','Reports',...(user==='Viewer'?[]:['Upload'])].map(x=>`<button class="${x===p?'active':''}" data-page="${x}">${x==='Upload'?'+ ':''}${x}${x==='Inbox'?' · '+docs.filter(mine).length:''}</button>`).join('')}</nav><div class="end">${user}</div><button data-page="Exit">${pages?'Switch role':'Sign out'}</button>`
  if(selected)return detail(selected)
- if(p==='Upload'){out.innerHTML=`<h1>Upload a document</h1><form class="panel"><h2>Invoice or credit note</h2>PDF, PNG or JPEG · Up to 5 MB · English · ZAR only<input required type=file name=file accept=".pdf,.png,.jpg,.jpeg"><button class="primary">Read document →</button> ${pages?'<button type="button" data-sample="Invoice">Try sample invoice</button> <button type="button" data-sample="Credit note">Try sample credit note</button>':''}<p id="progress"></p></form>`;return}
+ if(p==='Upload'){out.innerHTML=`<h1>Upload a document</h1><form class="panel"><h2>Invoice or credit note</h2>PDF, PNG or JPEG · Up to 5 MB · English · ZAR only. For scans, upload a PNG or JPEG.<input required type=file name=file accept=".pdf,.png,.jpg,.jpeg"><button class="primary">Read document →</button> ${pages?'<button type="button" data-sample="Invoice">Try sample invoice</button> <button type="button" data-sample="Credit note">Try sample credit note</button>':''}<p id="progress"></p></form>`;return}
  if(p==='Reports')return report()
  const rows=p==='Inbox'?docs.filter(mine):docs
  out.innerHTML=`<small>${pages?"LOCAL DEMO":"PAYABLES"} / ${p.toUpperCase()}</small><h1>${p==='Inbox'?'Waiting for you':'Document register'}</h1>`+cards(rows.filter(d=>d.stage===4),'Approved spend',rows)+table(rows)
@@ -95,9 +95,9 @@ async function read(file){
 let exportRows
 function report(){
  const f=filters
- const rows=docs.filter(d=>d.stage&&(!f.from||d.date>=f.from)&&(!f.to||d.date<=f.to)&&(!f.vendor||d.vendor.toLowerCase().includes(f.vendor.toLowerCase()))&&(!f.status||f.status==='All'||status(d)===f.status)&&(!f.min||d.amount>=f.min*100)&&(!f.max||d.amount<=f.max*100))
+ const rows=docs.filter(d=>d.stage&&(!f.from||d.date>=f.from)&&(!f.to||d.date<=f.to)&&(!f.vendor||d.vendor.toLowerCase().includes(f.vendor.toLowerCase()))&&(!f.status||f.status==='All'||status(d)===f.status)&&(!f.min||d.amount>=Math.round(f.min*100))&&(!f.max||d.amount<=Math.round(f.max*100)))
  const mode=f.mode||'Spend summary'
- const key=d=>mode==='Vendor analysis'?d.vendor:mode==='Approval status'?status(d):d.date.slice(0,7)
+ const key=d=>mode==='Vendor analysis'?d.vendor.trim().toUpperCase():mode==='Approval status'?status(d):d.date.slice(0,7)
  const summary=Object.entries(Object.groupBy(rows,key)).sort(([a],[b])=>a.localeCompare(b)).map(([k,g])=>[k,g.length,(total(g)-total(g,'vat'))/100,total(g,'vat')/100,total(g)/100])
  const months=Object.entries(Object.groupBy(rows,d=>d.date.slice(0,7))).sort().slice(-2)
  const top=Object.entries(Object.groupBy(rows,d=>d.vendor)).sort((a,b)=>total(b[1])-total(a[1]))[0]

@@ -7,7 +7,7 @@ db.exec(readFileSync('drizzle/0000.sql','utf8'))
 const DB={prepare:q=>({bind:(...p)=>({first:()=>db.prepare(q).get(...p),run:()=>({meta:db.prepare(q).run(...p)}),all:()=>({results:db.prepare(q).all(...p)})}),all:()=>({results:db.prepare(q).all()})})}
 let cookie=''
 async function call(path,data,deny=false){
- const r=await app.fetch(new Request('https://test/'+path,{headers:{cookie,'X-DMS':'1'},method:data?'POST':'GET',body:data instanceof FormData?data:JSON.stringify(data)}),{DB,FILES:{put(){}}})
+ const r=await app.fetch(new Request('https://test/'+path,{headers:{cookie,'X-DMS':'1'},method:data?'POST':'GET',body:data instanceof FormData?data:JSON.stringify(data)}),{DB,FILES:{put(){}},readDocument:()=>data.get('text')})
  const j=await r.json()
  assert.equal(r.ok,!deny,j.error||path)
  if(path==='login')cookie=r.headers.get('set-cookie').split(';')[0]
@@ -55,3 +55,9 @@ await call('decision',{id:duplicate.id,rev:0,action:'Submit',fields:{...fields,n
 assert.equal((await call('state')).docs.find(x=>x.id===duplicate.id).flag,true)
 console.log('Isolation Forest, normalized numbers and vendor warnings passed')
 
+const cloud=Function(readFileSync('worker/index.js','utf8').split('export default')[0]+readFileSync('worker/index.js','utf8').split('export default {fetch:handle}')[1].split('async function handle')[0]+';return cloudRead')()
+const ai={toMarkdown:async()=>({data:'Tax Invoice 47 Total 12.50',format:'text'}),run:async()=>({choices:[{message:{content:JSON.stringify({kind:'Invoice',number:'INV-47',vendor:'Acme',date:'2026-12-01',amount:12.50,vat:1.63})}}]})}
+assert.match(await cloud(ai,new ArrayBuffer(8),'application/pdf'),/Total: 12.50/)
+assert.match(await cloud(ai,new ArrayBuffer(8),'image/png'),/VAT: 1.63/)
+await assert.rejects(()=>cloud({...ai,toMarkdown:async()=>({data:'Pro forma invoice and quotation 100'})},new ArrayBuffer(8),'application/pdf'))
+console.log('Cloud reader response handling passed with simulated AI responses')

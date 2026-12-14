@@ -45,7 +45,7 @@ async function localApi(route,payload){
  const b=await f.arrayBuffer(),id=await digest(b),sig=hex(b.slice(0,8))
  const type=sig.startsWith('255044462d')?'application/pdf':sig.startsWith('ffd8ff')?'image/jpeg':sig==='89504e470d0a1a0a'?'image/png':''
  check(type&&type===f.type,'Upload a PDF, JPEG or PNG')
- check(typeof raw==='string'&&/\b(invoice|credit\s*note)\b/i.test(raw)&&/\b(total|amount|vat|balance)\b/i.test(raw)&&/\d/.test(raw),'Could not identify an invoice or credit note')
+ check(typeof raw==='string'&&!/\b(?:pro[ -]?forma|quotation)\b/i.test(raw.slice(0,140))&&/\b(invoice|credit\s*note)\b/i.test(raw)&&/\b(total|amount|vat|balance)\b/i.test(raw)&&/\d/.test(raw),'Could not identify an invoice or credit note')
 
  return storeData('readwrite',(rows,docs,files)=>{
  check(!rows.some(d=>d.id===id),'Duplicate file')
