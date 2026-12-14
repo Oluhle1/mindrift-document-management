@@ -1,3 +1,24 @@
+// Keys ignore spaces, dashes and capitals so near-identical invoice numbers and vendor names match.
+function normalize(value){
+ return String(value??'').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g,'')
+}
+function duplicateInvoiceMessage(records,id,number){
+ const key=normalize(number)
+ for(const row of records){
+  if(row.id===id||row.num!==key)continue
+  const data=typeof row.data==='string'?JSON.parse(row.data):row.data
+  return 'Duplicate invoice number. '+String(number).trim()+' matches existing '+data.number+'. Spaces, dashes and capitals are ignored.'
+ }
+ return ''
+}
+function vendorAmountWarning(records,id,vendor,amount){
+ for(const row of records){
+  if(row.id===id||!row.num)continue
+  const data=typeof row.data==='string'?JSON.parse(row.data):row.data
+  if(normalize(data.vendor)===normalize(vendor)&&data.amount===amount)return 'Possible duplicate · same vendor and amount as '+data.number
+ }
+ return ''
+}
 // Shared by the Worker and the standalone demo. Apply before returning records or originals.
 function canReadDocument(role,doc){
  if(!role||!doc)return false
@@ -191,7 +212,8 @@ function detail(d){
  const tips={1:'Compare the original with the vendor, number, date and amounts below.',2:'Review the spending and the first approval in the audit trail.',3:'Check the VAT and signed total. This is the final decision.'}
  const guidance=edit&&d.stage===-1?'Returned for correction · '+esc(d.history.at(-1).comment):mine(d)&&!edit?'Step '+d.stage+' of 3 · '+tips[d.stage]:edit?'Verify the extracted fields before submitting.':'Read only · '+status(d)
  const banner='<div class="panel"><b>'+guidance+'</b>'+(edit?'':'<p>Net before VAT '+money(d.amount-d.vat)+' · VAT '+money(d.vat)+' · Gross '+money(d.amount)+'</p>')+'</div>'
- out.innerHTML=banner+`<a href="/file/${d.id}">Download original ↓</a><h1>${edit?'Review extracted fields':esc(d.number)}</h1>${hint}${d.flag?'<p class="red">Possible duplicate · Same vendor and signed amount. Identical files and invoice numbers are rejected.</p>':''}<form class="panel"><fieldset style="border:none;padding:0" ${edit?'':'disabled'}><div class="grid"><label>Type${select('kind',['Invoice','Credit note'],d.kind)}</label>${field('vendor')}${field('number')}${field('date','date')}${field('amount','number')}${field('vat','number')}</div></fieldset>${edit?'<button class="primary">Submit</button>':mine(d)?input('comment','Comment · required for rejection','','text',false)+'<button class="primary">Approve</button> <button class="red">Reject</button>':''}</form>${comparison}<h2>Audit trail</h2><div class="panel"><table><tr><th>Who</th><th>Action</th><th>When</th><th>Comment</th></tr>${d.history.map(e=>`<tr><td>${esc(e.user)}</td><td>${esc(e.action)}${e.stage>0?' · step '+e.stage+' of 3':''}</td><td>${esc(new Date(e.time).toLocaleString())}</td><td>${esc(e.comment)||'—'}</td></tr>`).join('')}</table></div>`
+ const warning=d.flag===true?'Possible duplicate · same vendor and amount.':d.flag||''
+ out.innerHTML=banner+`<a href="/file/${d.id}">Download original ↓</a><h1>${edit?'Review extracted fields':esc(d.number)}</h1>${hint}${warning?'<p class="red">'+esc(warning)+'</p>':''}<form class="panel"><fieldset style="border:none;padding:0" ${edit?'':'disabled'}><div class="grid"><label>Type${select('kind',['Invoice','Credit note'],d.kind)}</label>${field('vendor')}${field('number')}${field('date','date')}${field('amount','number')}${field('vat','number')}</div></fieldset>${edit?'<button class="primary">Submit</button>':mine(d)?input('comment','Comment · required for rejection','','text',false)+'<button class="primary">Approve</button> <button class="red">Reject</button>':''}</form>${comparison}<h2>Audit trail</h2><div class="panel"><table><tr><th>Who</th><th>Action</th><th>When</th><th>Comment</th></tr>${d.history.map(e=>`<tr><td>${esc(e.user)}</td><td>${esc(e.action)}${e.stage>0?' · step '+e.stage+' of 3':''}</td><td>${esc(new Date(e.time).toLocaleString())}</td><td>${esc(e.comment)||'—'}</td></tr>`).join('')}</table></div>`
 }
 const script=url=>new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=url;s.onload=resolve;s.onerror=()=>reject(Error('Unable to load document library. Check connection.'));document.head.append(s)})
 async function read(file){

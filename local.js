@@ -1,5 +1,4 @@
 const roles=['Uploader','Reviewer','Manager','Finance','Approved']
-const normalize=s=>s.toUpperCase().replace(/[^A-Z0-9]/g,'')
 const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('')
 const encode=s=>new TextEncoder().encode(s)
 const digest=async b=>hex(await crypto.subtle.digest('SHA-256',b))
@@ -70,9 +69,9 @@ async function localApi(route,payload){
  const sign=kind==='Invoice'?1:-1
  const original=data.original||(doc.stage===0?data:null)
  data={vendor:vendor.trim(),date,number:number.trim(),kind,amount:sign*Math.round(amount*100),vat:sign*Math.round(vat*100),original}
- check(!rows.some(d=>d.id!==id&&d.num===num),'Duplicate invoice number')
- const match={results:rows.filter(d=>d.id!==id&&d.num)}
- data.flag=match.results.some(r=>{const d=JSON.parse(r.data);return normalize(d.vendor)===normalize(vendor)&&d.amount===data.amount})
+ const duplicateInvoice=duplicateInvoiceMessage(rows,id,number)
+ check(!duplicateInvoice,duplicateInvoice)
+ data.flag=vendorAmountWarning(rows,id,vendor,data.amount)
  stage=1
  notified=['Reviewer']
  }else{

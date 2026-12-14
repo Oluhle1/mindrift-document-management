@@ -1,5 +1,4 @@
 const roles=['Uploader','Reviewer','Manager','Finance','Approved']
-const normalize=s=>s.toUpperCase().replace(/[^A-Z0-9]/g,'')
 const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('')
 const encode=s=>new TextEncoder().encode(s)
 const digest=async b=>hex(await crypto.subtle.digest('SHA-256',b))
@@ -143,9 +142,10 @@ async function handle(req,{DB,FILES,AI,readDocument}){
  const sign=kind==='Invoice'?1:-1
  const original=data.original||(doc.stage===0?data:null)
  data={vendor:vendor.trim(),date,number:number.trim(),kind,amount:sign*Math.round(amount*100),vat:sign*Math.round(vat*100),original}
- check(!await sql('SELECT id FROM docs WHERE num=? AND id<>?',num,id).first(),'Duplicate invoice number')
- const match=await sql('SELECT id,data FROM docs WHERE id<>? AND num IS NOT NULL',id).all()
- data.flag=match.results.some(r=>{const d=JSON.parse(r.data);return normalize(d.vendor)===normalize(vendor)&&d.amount===data.amount})
+ const existing=(await sql('SELECT id,num,data FROM docs WHERE num IS NOT NULL AND id<>?',id).all()).results
+ const duplicateInvoice=duplicateInvoiceMessage(existing,id,number)
+ check(!duplicateInvoice,duplicateInvoice)
+ data.flag=vendorAmountWarning(existing,id,vendor,data.amount)
  stage=1
  notified=['Reviewer']
  }else{

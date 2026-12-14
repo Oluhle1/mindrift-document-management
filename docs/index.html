@@ -1,6 +1,27 @@
 <!doctype html><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>MindRift · Payables</title><style>
 *{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#183830;font:15px/1.55 system-ui}header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#113a32;color:white;padding:18px 6%}b.logo{font: bold 29px Georgia;letter-spacing:-1px;margin-right:24px}b.logo:before{content:"◩";color:#dbfb76;margin-right:10px}main{width:min(1120px,92%);margin:42px auto}h1{font:normal clamp(32px,5vw,48px) Georgia;letter-spacing:-1.5px;margin:12px 0 26px}h2{font:24px Georgia}button,input,select{font:inherit;border:1px solid #d7dfd7;border-radius:9px;padding:10px 14px;background:white;color:inherit;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{box-shadow:0 0 0 2px #91ae83}nav button,header button{background:none;border:0;color:#e0eae5}button.active,.primary{background:#d8f77b;color:#153a31;border-color:transparent}.end{margin-left:auto}.panel,article{background:white;padding:24px;border-radius:16px;border:1px solid #e0e5dd;margin-bottom:18px;overflow:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:15px}article strong{display:block;font:30px Georgia;margin-top:10px}small,label{color:#526960;font-size:13px}input,select{display:block;width:100%;margin:6px 0 14px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}td,th{padding:15px 12px;border-bottom:1px solid #edf0eb}th{font-size:13px;color:#60746b}span{padding:5px 10px;border-radius:18px;font-size:13px;background:#fff1cf;color:#79540a}.s4{background:#dcf6e6;color:#146243}.red,.s-1{color:#b03328}a{color:#176348}.login{max-width:440px;margin:8vh auto;padding:36px}.hero{background:#17493e;color:white}.hero small{color:#dcf77b}#err{color:#ae3224;font-weight:bold}#err:not(:empty){padding:16px;background:#ffede8;margin-bottom:14px}progress{accent-color:#42735e}hr{border:0;border-bottom:1px solid #eee}
 </style><header></header><main><div id="err"></div><section></section></main><script>
+// Keys ignore spaces, dashes and capitals so near-identical invoice numbers and vendor names match.
+function normalize(value){
+ return String(value??'').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g,'')
+}
+function duplicateInvoiceMessage(records,id,number){
+ const key=normalize(number)
+ for(const row of records){
+  if(row.id===id||row.num!==key)continue
+  const data=typeof row.data==='string'?JSON.parse(row.data):row.data
+  return 'Duplicate invoice number. '+String(number).trim()+' matches existing '+data.number+'. Spaces, dashes and capitals are ignored.'
+ }
+ return ''
+}
+function vendorAmountWarning(records,id,vendor,amount){
+ for(const row of records){
+  if(row.id===id||!row.num)continue
+  const data=typeof row.data==='string'?JSON.parse(row.data):row.data
+  if(normalize(data.vendor)===normalize(vendor)&&data.amount===amount)return 'Possible duplicate · same vendor and amount as '+data.number
+ }
+ return ''
+}
 // Shared by the Worker and the standalone demo. Apply before returning records or originals.
 function canReadDocument(role,doc){
  if(!role||!doc)return false
@@ -114,7 +135,6 @@ function extract(raw){
  return {vendor,number,kind,date,amount:amount||null,vat}
 }
 const roles=['Uploader','Reviewer','Manager','Finance','Approved']
-const normalize=s=>s.toUpperCase().replace(/[^A-Z0-9]/g,'')
 const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('')
 const encode=s=>new TextEncoder().encode(s)
 const digest=async b=>hex(await crypto.subtle.digest('SHA-256',b))
@@ -185,9 +205,9 @@ async function localApi(route,payload){
  const sign=kind==='Invoice'?1:-1
  const original=data.original||(doc.stage===0?data:null)
  data={vendor:vendor.trim(),date,number:number.trim(),kind,amount:sign*Math.round(amount*100),vat:sign*Math.round(vat*100),original}
- check(!rows.some(d=>d.id!==id&&d.num===num),'Duplicate invoice number')
- const match={results:rows.filter(d=>d.id!==id&&d.num)}
- data.flag=match.results.some(r=>{const d=JSON.parse(r.data);return normalize(d.vendor)===normalize(vendor)&&d.amount===data.amount})
+ const duplicateInvoice=duplicateInvoiceMessage(rows,id,number)
+ check(!duplicateInvoice,duplicateInvoice)
+ data.flag=vendorAmountWarning(rows,id,vendor,data.amount)
  stage=1
  notified=['Reviewer']
  }else{
@@ -287,7 +307,8 @@ function detail(d){
  const tips={1:'Compare the original with the vendor, number, date and amounts below.',2:'Review the spending and the first approval in the audit trail.',3:'Check the VAT and signed total. This is the final decision.'}
  const guidance=edit&&d.stage===-1?'Returned for correction · '+esc(d.history.at(-1).comment):mine(d)&&!edit?'Step '+d.stage+' of 3 · '+tips[d.stage]:edit?'Verify the extracted fields before submitting.':'Read only · '+status(d)
  const banner='<div class="panel"><b>'+guidance+'</b>'+(edit?'':'<p>Net before VAT '+money(d.amount-d.vat)+' · VAT '+money(d.vat)+' · Gross '+money(d.amount)+'</p>')+'</div>'
- out.innerHTML=banner+`<a href="/file/${d.id}">Download original ↓</a><h1>${edit?'Review extracted fields':esc(d.number)}</h1>${hint}${d.flag?'<p class="red">Possible duplicate · Same vendor and signed amount. Identical files and invoice numbers are rejected.</p>':''}<form class="panel"><fieldset style="border:none;padding:0" ${edit?'':'disabled'}><div class="grid"><label>Type${select('kind',['Invoice','Credit note'],d.kind)}</label>${field('vendor')}${field('number')}${field('date','date')}${field('amount','number')}${field('vat','number')}</div></fieldset>${edit?'<button class="primary">Submit</button>':mine(d)?input('comment','Comment · required for rejection','','text',false)+'<button class="primary">Approve</button> <button class="red">Reject</button>':''}</form>${comparison}<h2>Audit trail</h2><div class="panel"><table><tr><th>Who</th><th>Action</th><th>When</th><th>Comment</th></tr>${d.history.map(e=>`<tr><td>${esc(e.user)}</td><td>${esc(e.action)}${e.stage>0?' · step '+e.stage+' of 3':''}</td><td>${esc(new Date(e.time).toLocaleString())}</td><td>${esc(e.comment)||'—'}</td></tr>`).join('')}</table></div>`
+ const warning=d.flag===true?'Possible duplicate · same vendor and amount.':d.flag||''
+ out.innerHTML=banner+`<a href="/file/${d.id}">Download original ↓</a><h1>${edit?'Review extracted fields':esc(d.number)}</h1>${hint}${warning?'<p class="red">'+esc(warning)+'</p>':''}<form class="panel"><fieldset style="border:none;padding:0" ${edit?'':'disabled'}><div class="grid"><label>Type${select('kind',['Invoice','Credit note'],d.kind)}</label>${field('vendor')}${field('number')}${field('date','date')}${field('amount','number')}${field('vat','number')}</div></fieldset>${edit?'<button class="primary">Submit</button>':mine(d)?input('comment','Comment · required for rejection','','text',false)+'<button class="primary">Approve</button> <button class="red">Reject</button>':''}</form>${comparison}<h2>Audit trail</h2><div class="panel"><table><tr><th>Who</th><th>Action</th><th>When</th><th>Comment</th></tr>${d.history.map(e=>`<tr><td>${esc(e.user)}</td><td>${esc(e.action)}${e.stage>0?' · step '+e.stage+' of 3':''}</td><td>${esc(new Date(e.time).toLocaleString())}</td><td>${esc(e.comment)||'—'}</td></tr>`).join('')}</table></div>`
 }
 const script=url=>new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=url;s.onload=resolve;s.onerror=()=>reject(Error('Unable to load document library. Check connection.'));document.head.append(s)})
 async function read(file){

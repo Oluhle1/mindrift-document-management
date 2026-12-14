@@ -26,7 +26,7 @@ The script uses Wrangler automatic provisioning. If you already have a database 
 - Admin uploads a PDF, PNG or JPEG up to 5 MiB. Review vendor, date, number, gross and VAT. Enter positive amounts even for credits. Rejected documents return to the uploader with the reason.
 - Reviewer, Manager and Finance approve in order through Inbox. That is exactly three stages. Admin may perform the final stage instead of Finance. The API checks the session, stage, actor history, revision and rejection comment. Resubmission restarts at Reviewer. Submitting or approving notifies the next approver in the app, and the inbox count polls every 30 seconds. Open a document for its original file and the audit trail, which records who acted, when, and their comment.
 - Viewer can read submitted items and export filtered reports. Reports include every submitted status by default. Choose Approved to show final spend. Filter by date, vendor, status and signed amount, then export PDF or Excel. Dates are inclusive, amounts are signed ZAR and credits subtract both gross and VAT. AI insights show the month-to-month trend, isolation-forest anomalies and the highest net vendor.
-- A SHA-256 digest detects identical files. The normalized document number is unique across vendors. Same normalized vendor and signed amount creates a warning. A conditional update keeps the approval and audit entry together when two requests compete.
+- A SHA-256 digest detects identical files. Invoice numbers match existing records after ignoring spaces, dashes and capitals, and a match is rejected. The same vendor and amount is only a warning. A conditional update keeps the approval and audit entry together when two requests compete.
 
 ## Implementation
 
